@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 应用基础信息与商店发行日参照 | `app_info` | 补 `publisher_start`、`subtitle`、发行地区（识别纯国服 iOS）、商店链接 | `应用商店公开元数据` |
 | 英文商店描述与核心截图 | `app_detail_desc` | 补完整英文 `description` 与最多 5 张 `screenshot_urls`（供打标必看前 2–3 张） | `应用商店公开元数据` |
-| `m_app_id` 与图标索引 | `competitor_category_rankings` | 仅取 `m_app_id` 与 `gameIcon` 映射供批量查素材与下载图标；**严禁采用其收入/下载数值** | `应用商店公开元数据` |
+| `m_app_id` 与图标索引 | `competitor_category_rankings` | 对齐 `m_app_id` 供批量查询买量辅证。`gameIcon` 仅供报告名单（`in_report: true`）下载图标，仅发现池腰部（`in_report: false`）跳过图标下载，只取 `m_app_id`。**严禁采用该接口的收入和下载数值** | `应用商店公开元数据` |
 | 境外买量素材辅证 | `material_appgrowing` | 按 `m_app_ids` 批量取高曝光前 3–5 条英文 `slogan` 与封面 URL；**一律标 `marketing_only: true`** | `第三方投放监测素材` |
 | 软启动新品补漏 | `competitor_new_app_rankings` | 补充尚未触发 ST 全球发行日的近期新品线索；**入围后仍回 ST 拉全套 6 月序列** | `第三方新游监测索引` |
 
@@ -41,7 +41,7 @@ get-current-time（探针）→ list-actions → get-action-params(identify) →
 
 ## 三、ST → `app_key` 零模糊桥接规则
 
-主榜产品全部已在 ST `get-top-apps(include_app_details=true)` 拿到 `ios_app_ids` 与 `android_app_ids`，按以下优先级构造 `app_key` 调用 `app_info` 与 `app_detail_desc`：
+`full` 模式下，全量 120 款发现池（含报告名单与腰部）均调用 `app_info` 与 `app_detail_desc` 做商店元数据富化。报告名单和腰部的榜内产品从 ST `get-top-apps(include_app_details=true, limit=50)` 收入主榜回执读取 `ios_app_ids` 与 `android_app_ids`，下载增补、新品及白名单特例则从各自的 ST 榜单或核验回执取得双端 ID。按以下优先级构造 `app_key`：
 
 1. **首选海外主包 iOS**：遍历 `ios_app_ids`，拼装 `appstore_<ios_id>`（若同一产品存在多个 iOS ID，优先选英文名/美区主包，避开仅国服特供包）；
 2. **次选 Google Play 主包**：若全部 iOS `app_key` 验空或缺失，遍历 `android_app_ids` 拼装 `googleplay_<package_name>`；
@@ -79,13 +79,13 @@ get-current-time（探针）→ list-actions → get-action-params(identify) →
 
 ## 五、批量拉取买量素材的标准写法
 
-为避免逐款拉取触发过多调用，单品类入围产品（约 13–18 款）通过 `competitor_category_rankings(dim="m_app_id")` 对齐到 `m_app_id` 后，合并为 **1–2 次批量调用**：
+`full` 模式下，单品类 30 款，四品类共 120 款发现池，`pilot` 为合成约 13–15 款。先用 `competitor_category_rankings(dim="m_app_id")` 对齐 `m_app_id`，再按 [Step 1.5](stage1-acquisition.md) 子代理分片批量调用 `material_appgrowing`，每片最多 15 款。每品类合计 1–2 次批量调用，`full` 通常为 2 次，使用 `page_size: 50` 覆盖分片内各款产品的高曝光英文 `slogan`。
 
 ```json
 {
   "identify": "material_appgrowing",
   "params": {
-    "m_app_ids": "<以英文逗号拼接的本品类入围 m_app_id 列表>",
+    "m_app_ids": "<以英文逗号拼接的本分片 m_app_id 列表>",
     "page": 1,
     "page_size": 50,
     "sort_field": "impression",

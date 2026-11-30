@@ -103,7 +103,7 @@
         "public_badge": ""
       },
       "top_revenue_n": 10,
-      "fetch_limit": 20,
+      "fetch_limit": 50,
       "new_apps_target": {
         "min": 3,
         "max": 5,
@@ -168,7 +168,7 @@
         "public_badge": ""
       },
       "top_revenue_n": 10,
-      "fetch_limit": 20,
+      "fetch_limit": 50,
       "new_apps_target": {
         "min": 3,
         "max": 5,
@@ -443,7 +443,7 @@
         "comment": "混变益智含大量混合广告变现产品，ST 收入仅计 IAP 净收入，开启下载增补 5 位以覆盖高下载但 IAP 排名偏后的代表产品。"
       },
       "top_revenue_n": 10,
-      "fetch_limit": 20,
+      "fetch_limit": 50,
       "new_apps_target": {
         "min": 3,
         "max": 5,
@@ -575,7 +575,7 @@
         "comment": "街机放置经营（如 My Perfect Hotel、Pizza Ready!）广告变现占比高，纯 IAP 收入榜易被农场老牌挤压；开启下载增补位让其在模拟经营页独立呈现。"
       },
       "top_revenue_n": 10,
-      "fetch_limit": 20,
+      "fetch_limit": 50,
       "new_apps_target": {
         "min": 3,
         "max": 5,
@@ -677,12 +677,17 @@
         "hybrid_puzzle",
         "simulation"
       ],
-      "tag_vocab_range": {
-        "min": 25,
-        "max": 40
+      "discovery_target_per_subgenre": 30,
+      "discovery_waist": {
+        "in_report": false,
+        "include_in_auto_cr10": false
       },
-      "blind_qc_sample_size": 12,
-      "blind_qc_per_subgenre": 3,
+      "tag_vocab_range": {
+        "min": 30,
+        "max": 55
+      },
+      "blind_qc_sample_size": 16,
+      "blind_qc_per_subgenre": 4,
       "opportunity_cards_target": {
         "min": 3,
         "max": 5

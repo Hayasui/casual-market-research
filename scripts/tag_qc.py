@@ -29,6 +29,7 @@ NARRATIVE_AXIS = "narrative_motif"
 INTENSITY_AXIS = "narrative_intensity"
 OFFICIAL_MORPHEMES = ("复建", "复耕", "选装", "物业", "镇区", "影都", "复苏", "矩阵", "体系")
 COMPOUND_LABEL_RE = re.compile(r"[/／、()（）\[\]［］【】或]")
+NOTE_PLACEHOLDER_RE = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
 NEXT_ACTIONS = {
     "validate-vocab": "按 errors 修订 --vocab，或核对 --roster、--pass1 与 --gaps 指向的名单、逐图记录和补图记录，再运行 validate-vocab。",
     "validate-tags": "按 errors 核对标签、证据和呈现判定单元，补齐所需字段后重新运行 tag_qc.py validate-tags。",
@@ -141,6 +142,12 @@ def load_blacklist_cfg() -> dict:
     return read(SKILL_ROOT / "configs/tag_blacklist.json")
 
 
+def _skill_version() -> str:
+    """Read the 当前版本 line from SKILL.md so the gate receipt tracks the skill, not a literal."""
+    match = re.search(r"(?m)^当前版本：\s*(\S+)\s*$", (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8-sig"))
+    return match.group(1) if match else "unknown"
+
+
 def normalize_term(value: str) -> str:
     return re.sub(r"[\s\-_.,!?:;/·•()（）【】\[\]\"'’]+", "", str(value or "").strip().lower())
 
@@ -208,11 +215,24 @@ def _presentation_vocab_errors(item, forbidden_terms, dimension_tokens, dimensio
     return errors
 
 
+def _frozen_axis_errors(item, tid, frozen_specs, legacy_ids):
+    """Presentation axis is a closed set: no new words, no renames, no pinyin fallback."""
+    if tid in legacy_ids:
+        return [f"{tid}: 呈现轴禁拼音回退与改名，v0.2.0 拼音 ID 应为封印词 {legacy_ids[tid]}"]
+    spec = frozen_specs.get(tid)
+    if spec is None:
+        return [f"{tid}: 呈现轴为冻结闭集，tag_id 不在 frozen_vocab 的 {len(frozen_specs)} 条之内（禁增词）"]
+    drifted = [field for field in ("label_zh", "label_en", "definition")
+               if str(item.get(field) or "").strip() != str(spec.get(field) or "").strip()]
+    if drifted:
+        return [f"{tid}: 封印词被改名，{'、'.join(drifted)} 与 frozen_vocab 不一致"]
+    return []
+
+
 def _irreducibility_errors(tid, note, hits):
     if not isinstance(note, dict):
         return [f"{tid}: irreducibility_note requires groups and products arrays"]
     errors = []
-    placeholders = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
     for level in ("groups", "products"):
         rows = note.get(level)
         label = f"{tid}: irreducibility_note.{level}"
@@ -221,7 +241,7 @@ def _irreducibility_errors(tid, note, hits):
             continue
         covered = set()
         for row in rows:
-            placeholder = placeholders.search(json.dumps(row, ensure_ascii=False))
+            placeholder = NOTE_PLACEHOLDER_RE.search(json.dumps(row, ensure_ascii=False))
             if placeholder:
                 errors.append(f"{label} contains placeholder {placeholder[0]!r}")
             if level == "groups":
@@ -400,6 +420,10 @@ def _validate_vocab(args):
         )
 
     policy = cfg["presentation_policy"]
+    axis_frozen = policy.get("axis_frozen") is True
+    frozen_keys = [str(item.get("tag_id")) for item in policy.get("frozen_vocab") or []]
+    frozen_specs = {str(item.get("tag_id")): item for item in policy.get("frozen_vocab") or []}
+    legacy_ids = {str(key): str(value) for key, value in (policy.get("legacy_id_map_v020") or {}).items()}
     dimension_tokens = {token.casefold() for token in policy["forbid_dimension_tokens_in_label_or_id"]}
     dimension_pattern = "|".join(re.escape(token) for token in sorted(dimension_tokens))
     # ASCII word boundaries let Chinese text directly precede a dimension token.
@@ -480,7 +504,16 @@ def _validate_vocab(args):
             if axis in axes and not hits:
                 errors.append(f"{tid}: hit_app_ids must contain at least one app ID")
             if len(hits) == 1 and item.get("emerging") is not True:
-                warn(tid, "one hit without emerging=true")
+                only = next(iter(hits))
+                waist_hit = (axis in ("theme_primary", "fusion_secondary") and bool(args.roster)
+                             and roster.get(only, {}).get("in_report") is False)
+                if waist_hit:
+                    errors.append(
+                        f"{tid}: {axis} 单命中且唯一命中 {only} 属发现池腰部（in_report=false），"
+                        "腰部单命中需 emerging=true 或补第二款实证"
+                    )
+                else:
+                    warn(tid, "one hit without emerging=true")
         if item.get("emerging") is True:
             if not args.roster:
                 errors.append(f"{tid}: emerging=true requires --roster")
@@ -532,6 +565,8 @@ def _validate_vocab(args):
                     errors.append(f"{tid}: axis_forbidden_terms hit '{term}' in {field_name}='{val}'")
         if axis == "presentation":
             errors.extend(_presentation_vocab_errors(item, forbidden_terms, dimension_tokens, dimension_re))
+            if axis_frozen:
+                errors.extend(_frozen_axis_errors(item, tid, frozen_specs, legacy_ids))
         matched = [term for term in morphemes if normalize_term(term) in normalize_term(zh)]
         if matched:
             warn(tid, "official morphemes in label_zh", f"official morphemes in label_zh: {'、'.join(matched)}")
@@ -540,6 +575,11 @@ def _validate_vocab(args):
         for axis in ("theme_primary", "presentation"):
             for uid in sorted(roster.keys() - hits_by_axis[axis]):
                 errors.append(f"{axis} coverage missing roster product {uid}")
+    if axis_frozen and frozen_keys and args.preset == "full":
+        used = {item.get("tag_id") for item in entries if item.get("axis") == "presentation"}
+        dropped = [tid for tid in frozen_keys if tid not in used]
+        if dropped:
+            errors.append(f"呈现轴冻结词表缺 {len(dropped)} 条：{'、'.join(dropped)}（full 需 {len(frozen_keys)} 条齐）")
     hits_by_axis["presentation"].difference_update(zero_gameplay)
     concentration = cfg["concentration_policy"]
     presentation_max_share = 0.0
@@ -568,7 +608,21 @@ def _validate_vocab(args):
             continue
         warn(tid, f"{axis} hit share", f"{share_label} 超过 {warning_threshold:.0%}")
         note = item.get("irreducibility_note")
-        if note is None:
+        if axis == "presentation" and axis_frozen:
+            note_errors = []
+            frozen_note = str(item.get("frozen_axis_note") or "").strip()
+            placeholder = NOTE_PLACEHOLDER_RE.search(frozen_note) if frozen_note else None
+            if not frozen_note:
+                note_errors.append(
+                    f"{tid}: {share_label}，呈现轴已冻结，须写非空 frozen_axis_note 说明本条为何不可再分"
+                )
+            elif placeholder:
+                note_errors.append(
+                    f"{tid}: frozen_axis_note 含占位词 '{placeholder[0]}'，须写清本条不可再分的依据"
+                )
+            if note is not None:
+                note_errors.extend(_irreducibility_errors(tid, note, hit_ids))
+        elif note is None:
             note_errors = [f"{tid}: {share_label}，缺少 irreducibility_note（两层不可再分表）"]
         else:
             note_errors = _irreducibility_errors(tid, note, hit_ids)
@@ -604,7 +658,7 @@ def _validate_vocab(args):
         unsigned = {key: value for key, value in vocab_raw.items() if key != "script_gate_receipt"}
         canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         vocab_raw["script_gate_receipt"] = {
-            "script_version": "v0.2.0",
+            "script_version": _skill_version(),
             "command": args.command,
             "exit_code": 0,
             "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -730,6 +784,12 @@ def cmd_render_signoff(args) -> int:
     receipt = vocab["script_gate_receipt"]
     hashes = {"draft_vocab_sha256": digest(draft.read_bytes()), "roster_sha256": receipt["input_sha256"]["roster"],
               "pass1_sha256": receipt["input_sha256"]["pass1"]}
+    roster_doc = json.loads(Path(args.roster).read_bytes().decode("utf-8-sig"))
+    roster_stats = (roster_doc.get("stats") or {}) if isinstance(roster_doc, dict) else {}
+    report_uids = {str(row["unified_app_id"]) for row in _extract_product_list(roster_doc)
+                   if row.get("in_report") is True}
+    discovery_denom = roster_stats.get("total_products") or len(roster)
+    report_denom = roster_stats.get("report_products") or len(report_uids)
     entries = {item["tag_id"]: item for item in _extract_vocab_entries(vocab)}
     diff = _signoff_diff(read(args.prev_vocab), entries, hits_by_id) if args.prev_vocab else []
     diff_html = ('<section class="dash-section" id="changes"><h2>轮次 diff</h2>'
@@ -748,16 +808,19 @@ def cmd_render_signoff(args) -> int:
             hits = hits_by_id[tid] & hits_by_axis[axis]
             primary = domains.get(item.get("parent_domain"), "") if axis == "theme_primary" else ""
             share = f"{len(hits) / denominator:.1%}" if denominator else "—"
+            in_report_hits = len(hits & report_uids)
+            report_share = f"{in_report_hits / report_denom:.1%}" if report_denom else "—"
             examples = [json.dumps(item.get(field, []), ensure_ascii=False) for field in ("include_examples", "exclude_examples")]
             rows.append((tid, primary, item["label_zh"], item.get("definition", ""), len(hits), share,
-                         *examples, str(item.get("emerging") is True).lower()))
+                         in_report_hits, report_share, *examples, str(item.get("emerging") is True).lower()))
             for uid in hits:
                 matches[uid][axis] = f"{primary} › {item['label_zh']}" if primary else item["label_zh"]
             for level, records in concentration.items():
                 note = item.get("irreducibility_note") or {}
                 records.extend((tid, json.dumps(row, ensure_ascii=False)) for row in note.get(level, []))
         axis_tables.append((f"{label}（占比分母 {denominator} 款）",
-                            ("tag_id", "一级", "短词", "定义", "命中数", "占比", "纳入例", "排除例", "emerging"), rows))
+                            ("tag_id", "一级", "短词", "定义", "命中数", "占比",
+                             "报告名单命中", "报告名单占比", "纳入例", "排除例", "emerging"), rows))
 
     dispositions = {"exceeds recommended": "保留当前短词或缩短词名", "one hit without emerging=true": "核对实证后决定保留或归入近义标签",
                     "official morphemes in label_zh": "核对词名是否需要改为具体对象", "small_denominator": "记录小分母，扩样后复核"}
@@ -818,7 +881,7 @@ def cmd_render_signoff(args) -> int:
     for number, (title, reason, default, alternative, anchor) in enumerate(decisions, 1):
         response = f"第 {number} 项选默认／备选，涉及的词条或依据是……"
         body = f"{reason} 默认 {default}。备选 {alternative}。可回复「{response}」。"
-        cards.append(f'<article class="vocab-card"><h3>{number}. {title}</h3><p>{body} <a href="#{anchor}">查看依据</a></p></article>')
+        cards.append(f'<article class="vocab-card signoff-decision-card"><h3>{number}. {title}</h3><p>{body} <a href="#{anchor}">查看依据</a></p></article>')
         decision_md.append(f"{number}. **{title}**。{body}\n")
         decision_data.append({"number": number, "title": title, "options": {"default": default, "alternative": alternative},
                               "anchor": anchor})
@@ -832,20 +895,28 @@ def cmd_render_signoff(args) -> int:
     tables = "".join(f"<h3>{title}</h3>{_signoff_table(title, headers, rows)}" for title, headers, rows in axis_tables)
     groups = _signoff_table("集中度分组论证", ("tag_id", "判据与依据"), concentration["groups"])
     products = _signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"])
+    denoms = ('<section class="signoff-two-denoms">'
+              f'<p class="signoff-denom"><strong>发现池分母 {discovery_denom} 款</strong>：本轮发现池全量，'
+              '取自 product_roster.json 的 stats.total_products，三轴总览的占比与覆盖率按此分母计算。</p>'
+              f'<p class="signoff-denom"><strong>报告名单分母 {report_denom} 款</strong>：'
+              '取自 product_roster.json 的 stats.report_products，报告名单命中数与占比按此分母计算。</p>'
+              '</section>')
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">{meta}<title>词表签字</title><style>{STYLE}</style></head>
-<body><main class="dash-main" style="margin:20px auto;padding:0 12px">
-<header class="dash-section"><h1>词表签字</h1><p>本轮范围 {args.preset} · 名单 {len(roster)} 款 · {coverage}</p>
+<body><main class="dash-main signoff-shell" style="margin:20px auto;padding:0 12px">
+<header class="dash-section signoff-topbar"><h1>词表签字</h1><p>本轮范围 {args.preset} · 名单 {len(roster)} 款 · {coverage}</p>
 {'' if args.prev_vocab else '<p class="muted">首轮无前稿</p>'}
+{denoms}
 <p><a href="#script_gate_receipt">查看脚本绿灯回执</a></p><pre>{hash_lines}</pre>
 <details id="script_gate_receipt"><summary>脚本绿灯回执</summary><pre>{E(json.dumps(receipt, ensure_ascii=False, indent=2))}</pre></details></header>
 <section class="dash-section"><h2>决策卡</h2>{''.join(cards)}</section>{diff_html}
 <section class="dash-section"><h2>{len(samples)} 款样例</h2>{sample_cards}</section>
-<section class="dash-section" id="axes"><h2>三轴总览</h2>{tables}</section>
+<section class="dash-section signoff-axis-table" id="axes"><h2>三轴总览</h2>{tables}</section>
 <details class="dash-section"><summary>附录</summary><h3 id="warnings">告警与处置</h3>{_signoff_table(*warning_table)}
 <h3 id="concentration">两层集中度</h3>{groups}{products}<h3>判定单元与 L3</h3>{_signoff_table(*unit_table)}
 <h3 id="fusion_zero_audit">融合归零审计</h3><pre>{E(audit)}</pre></details></main></body></html>"""
-    markdown = (f"# 词表签字 · {args.preset}\n\n{coverage}\n\n" + "\n".join(f"- {line}" for line in hash_lines.splitlines())
+    markdown = (f"# 词表签字 · {args.preset}\n\n发现池分母 {discovery_denom} 款，报告名单分母 {report_denom} 款。\n\n"
+                f"{coverage}\n\n" + "\n".join(f"- {line}" for line in hash_lines.splitlines())
                 + "\n\n## 三轴总览\n\n" + "".join(_signoff_table(*table, markdown=True) for table in axis_tables)
                 + "## 告警\n\n" + _signoff_table(*warning_table, markdown=True) + "## 判定单元与 L3\n\n"
                 + _signoff_table(*unit_table, markdown=True) + f"## {len(samples)} 款样例\n\n"

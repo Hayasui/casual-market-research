@@ -744,20 +744,6 @@ td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
   margin-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
-.decision-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.decision-card {
-  min-width: 0;
-  padding: 14px 16px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-.decision-card h3 { margin: 0 0 8px; }
 .diff-block {
   min-width: 0;
   padding: 14px 16px;
@@ -767,3 +753,32 @@ td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
 }
 .diff-block .data-table { table-layout: fixed; }
 .signoff-shell .data-table th, .signoff-shell .data-table td.num { white-space: normal; }
+.signoff-two-denoms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: clamp(10px, 1.4vw, 14px);
+  margin-bottom: 16px;
+}
+.signoff-two-denoms > * {
+  min-width: 0;
+  margin: 0;
+  padding: clamp(10px, 1.5vw, 14px) clamp(12px, 2vw, 16px);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.signoff-axis-table .data-table { table-layout: auto; }
+.signoff-axis-table .data-table th,
+.signoff-axis-table .data-table th.num,
+.signoff-axis-table .data-table td.num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.signoff-decision-card {
+  min-width: 0;
+  padding: clamp(12px, 1.6vw, 14px) clamp(14px, 2vw, 16px);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.signoff-decision-card h3 { margin: 0 0 8px; }

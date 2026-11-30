@@ -959,7 +959,7 @@ def cmd_build(args) -> int:
     def _register_product(uid: str, row: dict, sg_id: str, role: str, *,
                           subgenre_rank: int | None = None, download_rank: int | None = None,
                           include_in_auto_cr10: bool = False, public_badge: str = "",
-                          release_stage: str = "global") -> dict:
+                          release_stage: str = "global", in_report: bool = True) -> dict:
         existing = roster_by_uid.get(uid)
         if existing is None:
             ios_ids = [str(x) for x in (row.get("ios_app_ids") or []) if str(x)]
@@ -973,6 +973,7 @@ def cmd_build(args) -> int:
                 "primary_subgenre": sg_id,
                 "subgenre_memberships": [],
                 "roles": [],
+                "in_report": bool(in_report),
                 "subgenre_rank": subgenre_rank,
                 "download_rank": download_rank,
                 "include_in_auto_cr10": include_in_auto_cr10,
@@ -991,11 +992,14 @@ def cmd_build(args) -> int:
                 "st_game_iq": {},
                 "icon_file": None,
                 "icon_mime": None,
+                "icon_source_id": None,
                 "screenshot_files": [],
                 "metadata_status": "pending",
                 "yilan_fake_zero_detected": False,
             }
             roster_by_uid[uid] = existing
+        elif in_report:
+            existing["in_report"] = True
         if not existing["publisher_name"]:
             existing["publisher_name"] = _first_publisher_name(
                 row, "unified_publisher_name", "publisher_name",
@@ -1017,6 +1021,8 @@ def cmd_build(args) -> int:
             existing["public_badge"] = public_badge
         return existing
 
+    # Phase 1: Freeze the report roster across all enabled subgenres.
+    phase1_rev_cache: dict[str, tuple[list[dict], int]] = {}
     for sg_id in enabled_sgs:
         sg_cfg = subgenres_cfg["subgenres"][sg_id]
         sg_top = top_app_files.get(sg_id, {})
@@ -1037,8 +1043,10 @@ def cmd_build(args) -> int:
         top_n = int(sg_cfg.get("top_revenue_n", 10))
         subgenre_top10_uids: set[str] = set()
         rank_counter = 0
-        for row in rev_rows:
+        resume_idx = len(rev_rows)
+        for idx, row in enumerate(rev_rows):
             if rank_counter >= top_n:
+                resume_idx = idx
                 break
             uid = str(row.get("unified_app_id") or "")
             if not uid:
@@ -1057,7 +1065,9 @@ def cmd_build(args) -> int:
             rank_counter += 1
             claimed_primary_subgenre[uid] = sg_id
             subgenre_top10_uids.add(uid)
-            _register_product(uid, row, sg_id, "top10_revenue", subgenre_rank=rank_counter, include_in_auto_cr10=True)
+            _register_product(uid, row, sg_id, "top10_revenue", subgenre_rank=rank_counter,
+                              include_in_auto_cr10=True, in_report=True)
+        phase1_rev_cache[sg_id] = (rev_rows, resume_idx)
 
         # Download supplement (simulation & hybrid_puzzle in full mode)
         dl_cfg = sg_cfg.get("download_supplement", {})
@@ -1097,7 +1107,8 @@ def cmd_build(args) -> int:
                 supp_count += 1
                 claimed_primary_subgenre[uid] = sg_id
                 _register_product(uid, row, sg_id, "download_supplement", download_rank=idx,
-                                  include_in_auto_cr10=False, public_badge=dl_cfg.get("public_badge", ""))
+                                  include_in_auto_cr10=False, public_badge=dl_cfg.get("public_badge", ""),
+                                  in_report=True)
 
         # Whitelist exceptions (e.g. Match Factory! in hybrid_puzzle; isolated from CR10 denominator)
         for exc_item in sg_cfg.get("whitelist_exceptions", []):
@@ -1112,6 +1123,7 @@ def cmd_build(args) -> int:
                 uid, res_entry, sg_id, "whitelist_exception",
                 include_in_auto_cr10=bool(exc_item.get("include_in_auto_cr10", False)),
                 public_badge=exc_item.get("public_badge", ""),
+                in_report=True,
             )
 
         # Freeze the candidate union after loading six months and checking launch dates.
@@ -1240,7 +1252,7 @@ def cmd_build(args) -> int:
             candidate["selected"] = True
             candidate["seat"] = rank
             claimed_primary_subgenre.setdefault(uid, sg_id)
-            prod = _register_product(uid, row, sg_id, "new_release", release_stage=stage)
+            prod = _register_product(uid, row, sg_id, "new_release", release_stage=stage, in_report=True)
             prod.update(
                 new_release_rank=rank, effective_launch_date=candidate["effective_launch_date"],
                 is_boundary_seat=candidate["is_boundary_seat"],
@@ -1261,9 +1273,49 @@ def cmd_build(args) -> int:
                     "reason": candidate["exclusion_reason"],
                 })
 
-    # Emit product metrics only for the frozen roster.
+    # Phase 2: Fill the discovery roster from the remaining revenue ranks.
+    discovery_target = int(preset_cfg.get("discovery_target_per_subgenre") or 0)
+    if discovery_target > 0:
+        waist_cfg = preset_cfg.get("discovery_waist") or {}
+        waist_in_report = bool(waist_cfg.get("in_report", False))
+        waist_cr10 = bool(waist_cfg.get("include_in_auto_cr10", False))
+        for sg_id in enabled_sgs:
+            sg_cfg = subgenres_cfg["subgenres"][sg_id]
+            sg_count = sum(1 for p in roster_by_uid.values() if p["primary_subgenre"] == sg_id)
+            rev_rows, resume_idx = phase1_rev_cache[sg_id]
+            for idx in range(resume_idx, len(rev_rows)):
+                if sg_count >= discovery_target:
+                    break
+                row = rev_rows[idx]
+                uid = str(row.get("unified_app_id") or "")
+                if not uid:
+                    continue
+                exc_reason = _row_excluded_reason(sg_cfg, row)
+                if exc_reason:
+                    excluded_audit.append({
+                        "subgenre_id": sg_id, "app_name": row.get("unified_app_name"),
+                        "unified_app_id": uid, "stage": "discovery_waist", "reason": exc_reason,
+                    })
+                    continue
+                if uid in claimed_primary_subgenre:
+                    if claimed_primary_subgenre[uid] != sg_id:
+                        cross_column_dedup_log.append({
+                            "unified_app_id": uid, "app_name": row.get("unified_app_name"),
+                            "kept_in": claimed_primary_subgenre[uid], "skipped_in": sg_id, "pool": "discovery_waist",
+                        })
+                    continue
+                if uid in roster_by_uid:
+                    continue
+                claimed_primary_subgenre[uid] = sg_id
+                _register_product(uid, row, sg_id, "discovery_waist", subgenre_rank=idx + 1,
+                                  include_in_auto_cr10=waist_cr10, in_report=waist_in_report)
+                sg_count += 1
+
+    # Emit product metrics only for the frozen report roster.
     for metric, values_by_uid in monthly.items():
         for uid, prod in roster_by_uid.items():
+            if not prod["in_report"]:
+                continue
             eid = prod["entity_id"]
             ev_ids = product_source_ids[metric].get(uid, [])
             if not ev_ids:
@@ -1279,7 +1331,8 @@ def cmd_build(args) -> int:
         series = [series_by_entity.get(eid, {}).get(ym) for eid in entity_ids for ym in win_months]
         return number(sum(series, Decimal("0"))) if series and None not in series else None
 
-    frozen_roster_revenue = complete_revenue(monthly["revenue"], roster_by_uid)
+    report_uids = [uid for uid, prod in roster_by_uid.items() if prod["in_report"]]
+    frozen_roster_revenue = complete_revenue(monthly["revenue"], report_uids)
     market_cr10_denominator = complete_revenue(
         {sg_id: sub_monthly_cache.get((sg_id, "revenue"), {}) for sg_id in ref_subgenres}, enabled_sgs[:1],
     )
@@ -1424,16 +1477,17 @@ def cmd_build(args) -> int:
                 )
 
         # Download or reuse local icon & up to 5 screenshots
-        icon_stem = out_dir / "research/media/icons" / f"icon_{eid}"
-        local_icon, local_mime = _find_existing_local_image(icon_stem)
-        if not local_icon and not args.skip_media_download:
-            icon_url = (rank_hit or {}).get("icon_url") or info_data.get("icon_url") or info_data.get("gameIcon")
-            if icon_url:
-                local_icon, local_mime, _ = _download_image(icon_url, icon_stem)
-        if local_icon and local_mime:
-            prod["icon_file"] = safe_rel_path(local_icon, out_dir)
-            prod["icon_mime"] = local_mime
-            prod["icon_source_id"] = info_src_id or desc_src_id
+        if prod["in_report"]:
+            icon_stem = out_dir / "research/media/icons" / f"icon_{eid}"
+            local_icon, local_mime = _find_existing_local_image(icon_stem)
+            if not local_icon and not args.skip_media_download:
+                icon_url = (rank_hit or {}).get("icon_url") or info_data.get("icon_url") or info_data.get("gameIcon")
+                if icon_url:
+                    local_icon, local_mime, _ = _download_image(icon_url, icon_stem)
+            if local_icon and local_mime:
+                prod["icon_file"] = safe_rel_path(local_icon, out_dir)
+                prod["icon_mime"] = local_mime
+                prod["icon_source_id"] = info_src_id or desc_src_id
 
         max_shots = int(workspace_cfg["visual_review_policy"].get("store_screenshots_fetch_max", 5))
         shot_records = []
@@ -1482,6 +1536,7 @@ def cmd_build(args) -> int:
             "publisher_name": prod["publisher_name"],
             "subgenre_id": prod["primary_subgenre"],
             "roles": prod["roles"],
+            "in_report": prod["in_report"],
             "publisher_start": prod["publisher_start"],
             "cn_ios_only": prod["cn_ios_only"],
             "geo_note": prod["geo_note"],
@@ -1576,7 +1631,7 @@ def cmd_build(args) -> int:
             continue
         auto_cr10_eids = [
             p["entity_id"] for p in roster_by_uid.values()
-            if p["primary_subgenre"] == sg_id and p["include_in_auto_cr10"]
+            if p["primary_subgenre"] == sg_id and p["include_in_auto_cr10"] and p["in_report"]
             and all(m in entity_monthly_avail.get(("product", p["entity_id"], "revenue"), set()) for m in win_months)
         ]
         if auto_cr10_eids and all(m in entity_monthly_avail.get(("category", sg_id, "revenue"), set()) for m in win_months):
@@ -1594,7 +1649,7 @@ def cmd_build(args) -> int:
                 continue
             paired_eids = [
                 p["entity_id"] for p in roster_by_uid.values()
-                if p["primary_subgenre"] == sg_id
+                if p["primary_subgenre"] == sg_id and p["in_report"]
                 and f"{p['entity_id']}_{metric[:3]}_r3m" in derived_idx_by_id
                 and f"{p['entity_id']}_{metric[:3]}_p3m" in derived_idx_by_id
             ]
@@ -1639,6 +1694,8 @@ def cmd_build(args) -> int:
         "market_cr10_denominator_usd": market_cr10_denominator,
         "stats": {
             "total_products": len(roster_by_uid),
+            "report_products": sum(1 for p in roster_by_uid.values() if p["in_report"]),
+            "discovery_only_products": sum(1 for p in roster_by_uid.values() if not p["in_report"]),
             "metadata_matched": matched_meta_count,
             "metadata_match_rate": round(matched_meta_count / max(1, len(roster_by_uid)), 4),
             "yilan_fake_zero_detected_count": fake_zero_count,
@@ -1663,7 +1720,11 @@ def cmd_build(args) -> int:
     write(out_dir / "research/data/tagging_input_bundle.json", tagging_bundle)
 
     # Chart specs
-    labels_map = {p["entity_id"]: clean_item_name(p["app_name"], 28) for p in roster_by_uid.values()}
+    labels_map = {
+        p["entity_id"]: clean_item_name(p["app_name"], 28)
+        for p in roster_by_uid.values()
+        if p["in_report"]
+    }
     for sg_id, sg_cfg in subgenres_cfg["subgenres"].items():
         labels_map[sg_id] = sg_cfg["display_name"]
     labels_map["merge_combined"] = "合成合计（二合+三合）"
@@ -1710,7 +1771,7 @@ def cmd_build(args) -> int:
 
         top_eids = [
             p["entity_id"] for p in roster_by_uid.values()
-            if p["primary_subgenre"] == sg_id and p["include_in_auto_cr10"]
+            if p["primary_subgenre"] == sg_id and p["include_in_auto_cr10"] and p["in_report"]
             and all(m in entity_monthly_avail.get(("product", p["entity_id"], "revenue"), set()) for m in win_months)
         ]
         if top_eids:
@@ -1755,7 +1816,7 @@ AGENT_LEVEL_CHECKS_PENDING = (
 )
 
 _CHECKPOINT_SPECS = {
-    "stage1_done": (("research/data/market_result.json", "research/data/product_roster.json", "research/data/tagging_input_bundle.json"), "stage2_draft_ready", ["references/stage2-tagging.md"], {"vocab_signed_off": False}, "python -B scripts/tag_qc.py validate-vocab --vocab {out_dir}/research/data/tag_vocab_draft.json --preset {preset} --draft-md {out_dir}/research/data/tag_vocab_draft.md"),
+    "stage1_done": (("research/data/market_result.json", "research/data/product_roster.json", "research/data/tagging_input_bundle.json"), "stage2_draft_ready", ["references/stage2-tagging.md"], {"vocab_signed_off": False}, "python -B scripts/tag_qc.py validate-vocab --vocab {out_dir}/research/data/tag_vocab_draft.json --preset {preset} --roster {out_dir}/research/data/product_roster.json --pass1 {out_dir}/research/data/pass1_free_tags.json"),
     "stage2_draft_ready": (
         (
             "research/data/tag_vocab_draft.json",

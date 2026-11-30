@@ -581,9 +581,9 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
 
 def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
                           subgenres_cfg: dict, preset: str) -> dict:
-    """Recompute supply from primary roster categories and product revenue."""
+    """Recompute supply from the report roster categories and product revenue."""
     vocab_map = {v["tag_id"]: v for v in corpus["vocab"]}
-    prod_map = {str(p["unified_app_id"]): p for p in roster["products"]}
+    prod_map = {str(p["unified_app_id"]): p for p in roster["products"] if p.get("in_report") is True}
     enabled_sgs = subgenres_cfg["presets"][preset]["enabled_subgenres"]
 
     rows_by_axis = {"theme_primary": [], "presentation": []}
@@ -856,7 +856,18 @@ def cmd_build(args) -> int:
     parent_labels = {domain["id"]: domain["label_zh"] for domain in blacklist_cfg["primary_domains"]}
     tag_prod_map = {str(p["unified_app_id"]): p for p in corpus["products"]}
     bundle_prod_map = {str(p["unified_app_id"]): p for p in bundle.get("products", [])}
-    prod_by_uid = {str(p["unified_app_id"]): p for p in roster["products"]}
+    # 读写两侧分开：all_prod_by_uid 是 120 款发现池，只用于例证查名与发现池命中计数；
+    # prod_by_uid 是报告名单（in_report: true），产品卡、新品卡、矩阵供给格、筛选器、
+    # 覆盖率与命中反链都只读这一份。
+    all_prod_by_uid = {str(p["unified_app_id"]): p for p in roster["products"]}
+    prod_by_uid = {uid: p for uid, p in all_prod_by_uid.items() if p.get("in_report") is True}
+    pool_hit_counts = defaultdict(int)
+    for tp in corpus["products"]:
+        uid = str(tp["unified_app_id"])
+        if uid not in all_prod_by_uid:
+            continue
+        for tag in tp.get("tags") or []:
+            pool_hit_counts[tag["tag_id"]] += 1
     screenshot_evidence = {uid: _gameplay_evidence(tag_prod_map[uid]) for uid in prod_by_uid}
     enabled_sgs = list(preset_cfg["enabled_subgenres"])
     all_sgs = sorted(subgenres_cfg["subgenres"],
@@ -872,6 +883,26 @@ def cmd_build(args) -> int:
         "新品验证窗口": "已有新品验证",
     }
     main_card_roles = {"top10_revenue", "download_supplement", "whitelist_exception"}
+    # 链接判据：目标卡片存在才出 <a href="#…">，否则按纯文本渲染产品名。
+    # 产品卡只在主榜卡角色且所属品类已启用时渲染；新品卡只为 is_new_release 渲染；
+    # 发现池腰部产品两者皆无，指向它们的链接会悬空。
+    prod_card_eids = {p["entity_id"] for p in prod_by_uid.values()
+                      if not main_card_roles.isdisjoint(p["roles"]) and p["primary_subgenre"] in enabled_sgs}
+    new_card_eids = {p["entity_id"] for p in prod_by_uid.values() if p.get("is_new_release")}
+
+    def _product_link(product: dict, *, prefer_new: bool = False, display: str | None = None,
+                      short: bool = False, title: bool = False) -> str:
+        """产品引用：目标卡片存在才出链接，否则渲染纯文本（避免指向不存在的锚点）。"""
+        eid = product["entity_id"]
+        raw = display if display is not None else product["app_name"]
+        text = esc(clean_item_name(raw, 22)) if short else esc(raw)
+        attrs = f' title="{esc(raw)}"' if title else ""
+        if product.get("is_new_release") and eid in new_card_eids and (prefer_new or eid not in prod_card_eids):
+            return f'<a href="#new-{esc(eid)}"{attrs}>{text}</a>'
+        if eid in prod_card_eids:
+            return f'<a href="#prod-{esc(eid)}"{attrs}>{text}</a>'
+        return f'<span{attrs}>{text}</span>'
+
     ref_sgs = list(preset_cfg["market_overview_reference_subgenres"])
     win = run_state["window"]
     release_window = run_state.get("new_release_window") or roster.get("new_release_window") or {}
@@ -923,8 +954,8 @@ def cmd_build(args) -> int:
         st_date = product.get("effective_launch_date")
         store_date = product.get("publisher_start")
         if st_date != store_date:
-            return [("ST 生效首发日", st_date or "未提供"), ("商店发行日", store_date or "未提供")]
-        return [("首发日", store_date or "未提供")]
+            return [("ST 生效首发日", st_date or "—"), ("商店发行日", store_date or "—")]
+        return [("首发日", store_date or "—")]
 
     def _render_product_details(product: dict, tagged: dict) -> str:
         def evidence_line(item: dict) -> str:
@@ -1141,8 +1172,7 @@ def cmd_build(args) -> int:
             )
             continue
 
-        sg_prods = [p for p in prod_by_uid.values()
-                    if p["primary_subgenre"] == sg_id and not main_card_roles.isdisjoint(p["roles"])]
+        sg_prods = [p for p in prod_by_uid.values() if p["primary_subgenre"] == sg_id]
         sg_prods.sort(key=lambda p: (0 if "top10_revenue" in p["roles"] else 1 if "whitelist_exception" in p["roles"] else 2,
                                      p.get("subgenre_rank") or p.get("download_rank") or 999))
         sg_r6, _ = midx.total_tok("category", sg_id, "revenue", digits=2, divisor=1_000_000, suffix="M USD")
@@ -1166,7 +1196,9 @@ def cmd_build(args) -> int:
             pr_qoq, pr_qv = midx.derived_tok(f"{eid}_rev_qoq3m", digits=1, suffix="%")
             pr_rpd, pr_rpv = midx.derived_tok(f"{eid}_rpd6m", digits=2, suffix=" USD")
 
-            rank_badge = (f"#{p['subgenre_rank']}" if p.get("subgenre_rank") else
+            rank_badge = (f"新品#{p.get('new_release_rank')}"
+                          if p.get("is_new_release") and "top10_revenue" not in p["roles"] else
+                          f"#{p['subgenre_rank']}" if p.get("subgenre_rank") else
                           "特例" if "whitelist_exception" in p["roles"] else
                           f"下载#{p.get('download_rank', '-')}")
             extra_badge = f'<span class="badge badge-warn">{esc(p["public_badge"])}</span>' if p.get("public_badge") else ""
@@ -1189,7 +1221,7 @@ def cmd_build(args) -> int:
                 f'{_product_brief(tp)}{_render_product_details(p, tp)}</article>'
             )
             table_rows.append(
-                f'<tr><td>{esc(rank_badge)}</td><td><a href="#prod-{esc(eid)}">{esc(p["app_name"])}</a></td>'
+                f'<tr><td>{esc(rank_badge)}</td><td>{_product_link(p)}</td>'
                 f'<td>{publisher or "—"}</td>'
                 f'<td class="num" data-sort-val="{pr_rv if pr_rv is not None else -1}">{pr_rev}</td>'
                 f'<td class="num" data-sort-val="{pr_dv if pr_dv is not None else -1}">{pr_dl}</td>'
@@ -1241,7 +1273,7 @@ def cmd_build(args) -> int:
         date_html = "".join(f'<span>{label}：{esc(value)}</span>' for label, value in _launch_dates(p))
         jump = (
             f'<a href="#prod-{esc(eid)}">查看主榜卡</a>'
-            if not main_card_roles.isdisjoint(p["roles"]) else ""
+            if eid in prod_card_eids else ""
         )
         publisher = _publisher_name(p)
         publisher_html = f'<div class="card-pub">{publisher}</div>' if publisher else ""
@@ -1288,23 +1320,22 @@ def cmd_build(args) -> int:
 
     # Section 2: Supply-Gap Matrix & Opportunity Detail Cards
     def _render_matrix_exemplar(exemplar: dict, *, prefer_new: bool = False) -> str:
-        product = prod_by_uid.get(str(exemplar.get("unified_app_id")))
+        product = all_prod_by_uid.get(str(exemplar.get("unified_app_id")))
         name = product["app_name"] if product else exemplar.get("app_name", "")
-        short_name = esc(clean_item_name(name, 22))
-        title_attr = f'title="{esc(name)}"'
         if product:
-            has_main_card = not main_card_roles.isdisjoint(product["roles"])
-            if product.get("is_new_release") and (prefer_new or not has_main_card):
-                return f'<a href="#new-{esc(product["entity_id"])}" {title_attr}>{short_name}</a>'
-            if has_main_card:
-                return f'<a href="#prod-{esc(product["entity_id"])}" {title_attr}>{short_name}</a>'
-        return f'<span {title_attr}>{short_name}</span>'
+            return _product_link(product, prefer_new=prefer_new, display=name, short=True, title=True)
+        return f'<span title="{esc(name)}">{esc(clean_item_name(name, 22))}</span>'
 
     def _render_matrix_rows(rows: list[dict], with_signal: bool = True) -> str:
         out = []
         for r in rows:
             tid = r["tag_id"]
-            tds = [f'<td>{_render_tag_pill(tid, r.get("label_zh") or vocab_map[tid]["label_zh"], vocab_map[tid]["axis"])}</td>']
+            report_hits = sum(int(((r.get("cells") or {}).get(sg) or {}).get("count", 0)) for sg in enabled_sgs)
+            pool_hits = pool_hit_counts.get(tid, 0)
+            label_html = _render_tag_pill(tid, r.get("label_zh") or vocab_map[tid]["label_zh"], vocab_map[tid]["axis"])
+            if not report_hits and pool_hits:
+                label_html += f' <span class="badge badge-muted">仅腰部发现（发现池 {pool_hits} 款）</span>'
+            tds = [f'<td>{label_html}</td>']
             for sg_id in all_sgs:
                 if sg_id not in enabled_sgs:
                     tds.append('<td class="heat-missing missing" data-status="missing">待全量</td>')
@@ -1317,6 +1348,8 @@ def cmd_build(args) -> int:
                 tds.append(f'<td class="heat-{esc(c.get("heat_level","absent"))}">{cell_body}</td>')
             if with_signal:
                 signal_code, signal_label = matrix_signals[tid]
+                if not report_hits and pool_hits:
+                    signal_code, signal_label = "niche_watch", "样本待观察"
                 tds.append(f'<td><span class="signal-badge sig-{esc(signal_code)}">{esc(signal_label)}</span></td>')
             out.append("<tr>" + "".join(tds) + "</tr>")
         return "".join(out)
@@ -1349,7 +1382,7 @@ def cmd_build(args) -> int:
             for ref in nr.get("linked_new_app_ids") or []
         ]
         categories = dict.fromkeys(
-            prod_by_uid[str(ref["unified_app_id"])]["primary_subgenre"]
+            all_prod_by_uid[str(ref["unified_app_id"])]["primary_subgenre"]
             for ref in [*benchmarks, *new_refs]
         )
         category_badges = "".join(f'<span class="badge">{esc(comparison_names[sg_id])}</span>' for sg_id in categories)
@@ -1389,8 +1422,10 @@ def cmd_build(args) -> int:
         matrix_sample = f'本矩阵的 {len(roster["products"])} 款样本为合成单品类冻结样本，覆盖主榜前 10、下载增补位与近一年新品的并集。'
     else:
         matrix_sample = (
-            "本矩阵的 67 款样本仅覆盖四品类主榜前 10、下载增补位与近一年新品的并集，"
-            "11–30 名的产品不再补录，合成空白只表示该样本内没有对应产品，复核方向时须回到 11–30 名核对。"
+            f"本矩阵的 {len(prod_by_uid)} 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，"
+            "各品类格的产品款数与 6 个月 ST 净收入只按报告名单核算，"
+            "仅在发现池命中、报告名单零命中的词条保留观察行，四格标 —、旁注「仅腰部发现」且状态锁定「样本待观察」；"
+            "合成空白只表示报告名单内无对应产品，不代表市场腰部无供给。"
         )
     subgenre_th = "".join(f'<th>{esc(comparison_names[s])}</th>' for s in all_sgs)
     signal_th = '<th>合成供给状态</th>' if opportunities_enabled else ""
@@ -1485,8 +1520,8 @@ def cmd_build(args) -> int:
                 formatted.append(example)
                 continue
             uid = example.get("unified_app_id")
-            product = prod_by_uid.get(str(uid))
-            name = product["app_name"] if product is not None else uid
+            product = all_prod_by_uid.get(str(uid))
+            name = product["app_name"] if product is not None else (example.get("app_name") or "未登记产品")
             quote = example.get("evidence_quote")
             details = " ".join(part for part in (example.get("reason"), f'原文「{quote}」' if quote else "") if part)
             if name and details:
@@ -1500,12 +1535,10 @@ def cmd_build(args) -> int:
         tid = v["tag_id"]
         inc = _format_vocab_examples(v["include_examples"])
         exc = _format_vocab_examples(v["exclude_examples"])
-        backlinks = "、".join(
-            f'<a href="#prod-{esc(p["entity_id"])}">{esc(p["app_name"])}</a>'
-            if not main_card_roles.isdisjoint(p["roles"])
-            else f'<a href="#new-{esc(p["entity_id"])}">{esc(p["app_name"])}</a>'
-            for p in tag_to_prods.get(tid, [])
-        ) or "暂无命中"
+        backlinks = "、".join(_product_link(p) for p in tag_to_prods.get(tid, []))
+        if not backlinks:
+            pool_hits = pool_hit_counts.get(tid, 0)
+            backlinks = (f"报告池暂无命中（发现池命中 {pool_hits} 款）" if pool_hits else "暂无命中")
         vocab_cards.append(
             f'<article id="tag-{esc(tid)}" class="vocab-card">'
             f'<div class="vocab-head"><span class="tag-pill axis-{esc(v["axis"])}">{esc(v["label_zh"])}</span>'
@@ -1527,7 +1560,7 @@ def cmd_build(args) -> int:
     qc_readings = []
     for label, key, threshold_key in qc_metrics:
         value = qc_sum.get(key)
-        reading = f"{value:.1%}" if value is not None else "未提供"
+        reading = f"{value:.1%}" if value is not None else "—"
         threshold = f"（门槛 ≥{qc_thresholds[threshold_key]:.0%}）" if threshold_key else ""
         qc_readings.append(f'{label}：<strong>{reading}</strong>{threshold}')
 

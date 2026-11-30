@@ -10,10 +10,12 @@
     {"id": "town_community", "label_zh": "城镇社区"},
     {"id": "fantasy_realm", "label_zh": "奇幻异界", "full_only": true},
     {"id": "craft_workshop", "label_zh": "器物工坊", "full_only": true},
-    {"id": "care_medical", "label_zh": "医养照护", "full_only": true}
+    {"id": "care_medical", "label_zh": "医养照护", "full_only": true},
+    {"id": "animals", "label_zh": "动物"}
   ],
   "tag_format": {
     "tag_id_regex": "^[a-z][a-z0-9_]{1,39}$",
+    "tag_id_language": "english",
     "label_zh_min_chars": 2,
     "label_zh_recommended_max_chars": 8,
     "label_zh_hard_max_chars": 10,
@@ -37,7 +39,7 @@
         "min": 1,
         "max": 1,
         "badge_color_role": "theme",
-        "guidance": "只记录玩家反复经营、修复或处理的对象。以对象或场景名词命名，例如「烘焙店」「海滨餐厅」。不要为凑字数加上「经营」「建设」「管理」，玩法词留在题材轴之外。一级取自 primary_domains，填写表中的 id。",
+        "guidance": "只记录玩家反复经营、修复或处理的对象。词名可用对象或场景名词，如「烘焙店」「海滨餐厅」。业态对象也可加「经营」「建设」「管理」命名，如「餐厅经营」「城镇建设」「酒店管理」。玩法词留在题材轴之外。一级题材取自 primary_domains，填写表中的 id。",
         "allow_parent_domain": true,
         "require_parent_domain": true
       },
@@ -47,7 +49,7 @@
         "min": 1,
         "max": 1,
         "badge_color_role": "presentation",
-        "guidance": "只记录商店实机棋盘与主场景可指认的呈现风格。用可见材质与光影命名，留意是否有高光明显或柔和体积明暗的特征。按人物与物体比例、渲染质感与笔触光影、色彩饱和度、空间立体度四项判断。绘制型分平涂图标、欧美绘本卡通、东方勾线彩绘。立体型分圆润亮彩立体、细材质立体。不反推渲染技术。未经实证不得在 tag_id 或 label_zh 中使用 2D/3D。"
+        "guidance": "根据商店实机截图中的棋盘与主场景判定呈现风格。按人物与物体比例、渲染质感与笔触光影、色彩饱和度、空间立体度四项判断，留意可见材质、高光和体积明暗。从 presentation_policy.frozen_vocab 冻结的 9 条受控呈现词中选用。不反推渲染技术。未经实证不得在 tag_id 或 label_zh 中使用 2D/3D。"
       },
       "fusion_secondary": {
         "label_zh": "副题材或玩法融合",
@@ -167,7 +169,75 @@
     "max_share_warning": 0.4,
     "max_share_hard_block_without_waiver": 0.6,
     "require_irreducibility_note_above_warning": true,
-    "forbid_theme_terms_in_definition": true
+    "forbid_theme_terms_in_definition": true,
+    "axis_frozen": true,
+    "frozen_vocab": [
+      {
+        "tag_id": "dark_neon",
+        "label_zh": "暗调霓虹",
+        "label_en": "Dark Neon",
+        "definition": "暗色背景配霓虹与荧光线条，高对比发光边缘。"
+      },
+      {
+        "tag_id": "isometric_bright_miniature",
+        "label_zh": "等距亮彩微缩",
+        "label_en": "Isometric Bright Miniature",
+        "definition": "等距俯视的微缩场景，建筑与地块呈模型感，整体明亮高彩。"
+      },
+      {
+        "tag_id": "pastel_soft_light",
+        "label_zh": "粉彩柔光",
+        "label_en": "Pastel Soft Light",
+        "definition": "低饱和粉彩色、柔光与细描人物，整体轻盈柔和。"
+      },
+      {
+        "tag_id": "glossy_jelly_volume",
+        "label_zh": "高光胶亮立体",
+        "label_en": "Glossy Jelly Volume",
+        "definition": "表面呈明显胶质高光与反光，糖果与果冻质感突出，边缘圆滑。"
+      },
+      {
+        "tag_id": "western_storybook",
+        "label_zh": "欧美绘本卡通",
+        "label_en": "Western Storybook Cartoon",
+        "definition": "平涂为主、轮廓清晰、色彩柔和，呈绘本插画质感。"
+      },
+      {
+        "tag_id": "flat_bright_icon",
+        "label_zh": "平涂亮彩图标",
+        "label_en": "Flat Bright Icon",
+        "definition": "近乎无光影的平涂色块与图标化造型，画面简洁硬边。"
+      },
+      {
+        "tag_id": "pixel_block",
+        "label_zh": "像素块面",
+        "label_en": "Pixel Block",
+        "definition": "画面由像素方块与硬边网格构成，色彩块面化。"
+      },
+      {
+        "tag_id": "detailed_material_volume",
+        "label_zh": "细材质立体",
+        "label_en": "Detailed Material Volume",
+        "definition": "材质细节丰富，金属、布料、木纹与毛发可辨，光影较接近真实。"
+      },
+      {
+        "tag_id": "rounded_bright_volume",
+        "label_zh": "圆润亮彩立体",
+        "label_en": "Rounded Bright Volume",
+        "definition": "人物与物件比例圆润夸张，可见柔和体积明暗与中等高光，色彩高饱和。"
+      }
+    ],
+    "legacy_id_map_v020": {
+      "andiao_nihong": "dark_neon",
+      "dengju_weisu": "isometric_bright_miniature",
+      "fencai_rouguang": "pastel_soft_light",
+      "gaoguang_jiaoliang": "glossy_jelly_volume",
+      "oumei_huiben": "western_storybook",
+      "pingtu_liangcai": "flat_bright_icon",
+      "xiangsu_kuaikuai": "pixel_block",
+      "xicai_zhi_gan": "detailed_material_volume",
+      "yuanrun_liangcai": "rounded_bright_volume"
+    }
   },
   "emerging_policy": {
     "allowed_only_for_verified_new_releases": true,
@@ -365,7 +435,7 @@
   },
   "vocab_capacity": {
     "catalog_max": null,
-    "active_vocab_note": "激活词表沿用 mode_thresholds 的 pilot 12 到 20、full 25 到 40；全库候选目录不设硬顶"
+    "active_vocab_note": "激活词表沿用 mode_thresholds 的 pilot 12 到 20、full 30 到 55；全库候选目录不设硬顶"
   },
   "mode_thresholds": {
     "signoff_artifact_html": "tag_vocab_signoff.html",
@@ -386,11 +456,11 @@
       "signoff_artifact": "research/data/tag_vocab_draft.md"
     },
     "full": {
-      "vocab_min": 25,
-      "vocab_max": 40,
-      "blind_sample_size": 12,
-      "blind_sample_per_subgenre": 3,
-      "blind_sample_stratification": "每品类 3 个：1 头部老品 + 1 跨题材易混品 + 1 新品或低置信样本",
+      "vocab_min": 30,
+      "vocab_max": 55,
+      "blind_sample_size": 16,
+      "blind_sample_per_subgenre": 4,
+      "blind_sample_stratification": "每品类抽 4 款。报告名单抽 3 款，分别为头部老品、跨题材易混品、新品或低置信样本。再从 120 款标签发现池的腰部抽 1 款。四品类共 16 款，其中报告名单 12 款，发现池腰部 4 款。",
       "theme_primary_agreement_min": 0.80,
       "presentation_agreement_min": 0.80,
       "tag_set_overlap_min": 0.75,

@@ -1,6 +1,7 @@
 # Stage 1：取数、预聚合、富化与核算规范
 
-本阶段目标：在 `<报告目录>` 内产出零缺月、口径洁净、双源对齐的 `market_result.json`、`product_roster.json`、大盘/榜单 SVG 与 `tagging_input_bundle.json`（含本地已下载的图标与商店核心截图）。
+在 `full` 模式下，120 款标签发现池（四品类，每品类 30 款）用于全量打标富化与词表收敛，报告名单（`pilot` 为合成单品类约 13–15 款）用于大盘供给、产品卡、排行图与 CR10 核算。`full` 模式的 120 款发现池由报告名单与顺延补足的腰部席位两部分构成，报告名单本身取四品类主榜前 10、下载增补位、白名单特例与近一年新品。
+在 `<报告目录>` 内产出零缺月、双源对齐的 `market_result.json`、`product_roster.json`、大盘与榜单 SVG 和 `tagging_input_bundle.json`，并落盘报告名单的图标及发现池的核心商店截图。
 
 开工前务必先读本文件，并按需对照 [sensortower-rules.md](sensortower-rules.md) 与 [yilan-rules.md](yilan-rules.md)。
 
@@ -27,15 +28,16 @@
 
 ## 二、取数顺序总览（严格区分「批量」与「逐个」）
 
-原则：**先全量批量拿大盘、榜单与 6 个月序列，按统一 ID 去重并确定最终入围名单（`pilot` 约 13–15 款），再按品类分批做单品富化**，严禁对未入围产品提前做逐个富化。
+`full` 模式用 120 款标签发现池（四品类，每品类 30 款）做全量打标富化与词表收敛，用报告名单（`pilot` 为合成单品类约 13–15 款）分析大盘供给、制作产品卡与排行图并核算 CR10。
+`product_roster.json` 以 `in_report: true` 标记报告名单，以 `in_report: false` 和 `role: "discovery_waist"` 标记仅发现池腰部。先批量拿大盘与榜单，按统一 ID 去重锁定主榜、下载增补和白名单席位，仅为这些报告名单产品及待核 ST 新品候选拉 6 个月月序列。定选新品并冻结报告名单后，`full` 才补满每品类 30 款发现池，再分片做单品富化。
 
 | 步骤 | 动作与接口 | 批量 / 逐个 | `pilot` 调用数 | `full` 调用数 | 原始落盘文件 |
 |---|---|---|---:|---:|---|
 | 1.1 | ST `get-app-market-size`：宏观 `game_product_model`（收入+下载）+ 目标品类 `game_sub_genre`（收入+下载，`pilot` 只拉 `merge`） | **批量**（单次取全 6 个月） | 4 | 10 | `research/raw/st_market_*.json` |
-| 1.2 | ST `get-top-apps`（`include_app_details=true`，`limit=20`）。各品类拉 6 个月收入榜与下载榜。合成另拉两个单子类收入榜供归属核验。`full` 混变另用 `search-entities` 核查单一特例 `Match Factory!` | **批量**（每榜 1 次） | 4 | 11 | `research/raw/st_top_*.json` |
+| 1.2 | ST `get-top-apps`（`include_app_details=true`）。各品类拉 6 个月榜单，收入主榜与合成两个单子类收入核验榜按 `configs/subgenres.json` 的 `fetch_limit` 取 `limit=50`，下载榜取 `limit=20`。`full` 混变另用 `search-entities` 核查单一特例 `Match Factory!` | **批量**（每榜 1 次） | 4 | 11 | `research/raw/st_top_*.json` |
 | 1.3 | ST `get-top-apps` 新品初筛（近 3 个完整月收入榜、下载榜各取前 20，叠加滚动新品窗的 `Release Date (WW)` 月枚举、`6014` 与 `custom_fields_include_unified_apps: false`）。第三方 `competitor_new_app_rankings` 只补发现线索，第三方榜和数值不进排序池 | **批量**（每品类 3 次） | 3 | 12 | `research/raw/st_new_*.json`、`yl_new_*.json` |
-| 1.4 | 主榜入围产品与待核 ST 新品候选按统一 ID 去重，批量拉 6 个完整月的 ST 收入、下载序列。纯第三方线索留审计。每品类只为近 3 个完整月 ST 新品收入榜前 12 款查全球日序列 | **批量**（单次 ≤100 款） | 2–3 | 2–4 | `research/raw/st_perf_*.json`、`research/raw/st_daily_perf_*.json` |
-| 1.5 | 单品富化：① ST `get-app-reviews-text`（每款 1 页 30 条）；② `app_info`；③ `app_detail_desc`；④ 每品类批量 `competitor_category_rankings` + `material_appgrowing` | ①②③ **逐个**；④ **批量** | **~45**（主会话直跑） | **最多拆 4 个 `remote` 子代理，每代理逐个富化 ≤50 次** | `research/raw/st_rev_*.json`、`yl_app_*.json`、`yl_materials_*.json` |
+| 1.4 | 仅对报告名单（`in_report: true`）与待核 ST 新品候选按统一 ID 去重，批量拉 6 个完整月的 ST 收入、下载序列。仅发现池腰部（`discovery_waist`，`in_report: false`）跳过 6 个月月序列。纯第三方线索留审计。每品类只为近 3 个完整月 ST 新品收入榜前 12 款查全球日序列 | **批量**（单次 ≤100 款） | 2–3 | 2–4 | `research/raw/st_perf_*.json`、`research/raw/st_daily_perf_*.json` |
+| 1.5 | 全量发现池富化：① ST `get-app-reviews-text`（每款 1 页 30 条）、② `app_info`、③ `app_detail_desc`（含最多 5 张核心商店截图）、④ 每品类批量 `competitor_category_rankings` + `material_appgrowing`。图标仅下载报告名单，腰部跳过 | ①②③ **逐个**，④ **批量** | **约 45 次逐个调用**（主会话直跑） | **覆盖 120 款，每品类拆 2 个 `remote` 子代理（共 8 个分片），每片最多 15 款、45 次逐个富化调用，单子代理硬上限 50 次** | `research/raw/st_rev_*.json`、`yl_app_*.json`、`yl_materials_*.json` |
 | 1.6 | 本地跑 `data_pipeline.py build` → `research_tools.py market` → `research_tools.py chart` | 本地纯标准库脚本 | 3–5 条命令 | 7–10 条命令 | `research/data/*`、`research/charts/*`、`research/media/*` |
 
 ---
@@ -47,22 +49,26 @@
 - **品类大盘**：
   - `merge` 大盘按收入、下载各查询一次，使用 `breakdown: "game_sub_genre"`，同时传 `values: ["Match Merge 2", "Match Merge 3"]`。两个子类在两项指标的 6 个完整月中须逐月齐备。`data_pipeline.py build` 同月相加，单月缺任一子类就把该月合计记为缺失。`market_input.json` 的 `subgenre_breakdown_audit.merge` 保留子类月值与期间合计。
   - `match_3`（`Match Swap`）：按 `configs/subgenres.json` 的 `st_filter.custom_fields` 取 6 个月的 `revenue` 与 `downloads`。
-  - `simulation`：传 3 条 `custom_fields`（`Game Genre = Simulation` AND `Game Sub-genre ∈ [Tycoon / Crafting, Time Management, Idler, Simulator]` AND `Game Product Model ∈ [Casual, Hybridcasual]`），按月拉 6 个月 `revenue` 与 `downloads`，由 `data_pipeline.py` 将 4 子类同月求和为 `simulation` 大盘。
+  - `simulation`：传 3 条 `custom_fields`（`Game Genre = Simulation` AND `Game Sub-genre ∈ [Tycoon / Crafting, Time Management, Idler, Simulator]` AND `Game Product Model ∈ [Casual, Hybridcasual]`），按月拉 6 个月 `revenue` 与 `downloads`，由 `data_pipeline.py` 将 4 子类同月求和为 `simulation` 大盘。 模拟经营按 `configs/subgenres.json` 继续排除 ST `Breeding`（纯生物繁育养成）。词表新增动物一级题材后仍沿用这项排除规则，以维持模拟经营大盘、Top10 与 CR10 的口径连续性。
   - `hybrid_puzzle`：传 `Game Product Model = Hybridcasual` AND `Game Genre = Puzzle` 拉 6 个月 `revenue` 与 `downloads`（如已核实排除子类，扣除经典二合/三合/三消与传统益智子类对应的月度行）。
 
-### 3.2 Top10、下载增补位、白名单特例与边缘核查（Step 1.2）
-1. **收入主榜（全品类必做）**：每启用品类拉 `metric: "revenue", limit: 20, include_app_details: true`。合成的收入榜、下载榜均同时传两个子类。
-   - **合成收入榜归属核验**。以同一窗口和全球口径另取两个单子类收入榜。用 `data_pipeline.py check-coverage --merged <合并收入榜.json> --singles <Merge2收入榜.json> <Merge3收入榜.json>` 核验合并榜 ⊆ 单子类榜并集（按 `unified_app_id`）。要求 `unattributable_rows == 0`。
-   - **第 20 名容差为 0.5%**。合并榜第 20 名的收入须达到单子类并集中榜外最高收入的 99.5%。若无榜外记录，边界检查通过。将结果记入 `stage1_manifest.json` 的 `ranking_coverage_audit`。
-   - **错误判据**。要求两个单子类榜中的每一条记录都出现在合并 Top20，会把合理的榜外记录误判为遗漏。
-2. **下载榜与下载增补位**：每启用品类拉 `metric: "downloads", limit: 20, include_app_details: true`。
-   - 对 `configs/subgenres.json` 中 `download_supplement.enabled == true` 的品类（`full` 模式下的 **`simulation`** 与 **`hybrid_puzzle`**），从下载 Top20 中剔除已入围本品类收入 Top10、命中 `excluded_sub_genres` 或 `excluded_apps` 的项后，取前 **5 款**入池，标记 `role: "download_supplement"` 与 `include_in_auto_cr10: false`。
-   - 对未开启下载增补的品类（`merge`、`match_3`），下载榜仅作辅助参照，不额外扩编打标池。
+### 3.2 收入主榜、合成归属核验与双层选品（Step 1.2）
+1. **收入主榜（全品类必做）**。每启用品类按 `configs/subgenres.json` 的 `fetch_limit: 50` 拉 `metric: "revenue", limit: 50, include_app_details: true`。合成的收入榜、下载榜均同时传两个子类。
+   - **合成收入榜归属核验**。以相同窗口、全球口径和上限（`limit: 50`）另取两个单子类收入榜。用 `data_pipeline.py check-coverage --merged <合并收入榜.json> --singles <Merge2收入榜.json> <Merge3收入榜.json>` 按 `unified_app_id` 核验合并榜（Top 50）全部记录均在两个单子类榜的并集中。要求 `unattributable_rows == 0`。
+   - **末位（第 50 名）容差为 0.5%**。合并榜末位收入须达到单子类并集中榜外最高收入的 99.5%。若无榜外记录，边界检查通过。将结果记入 `stage1_manifest.json` 的 `ranking_coverage_audit`。
+   - 合并榜（Top 50）允许有合理的榜外记录，归属核验只要求合并榜的记录能在单子类榜并集中查到。
+2. **下载榜与下载增补位**。每启用品类拉 `metric: "downloads", limit: 20, include_app_details: true`，上限与 `source_rank_limit: 20` 一致。
+   - 对 `configs/subgenres.json` 中 `download_supplement.enabled == true` 的品类（`full` 模式下的 **`simulation`** 与 **`hybrid_puzzle`**），从下载榜前 20 名中剔除已入围本品类收入 Top10、命中 `excluded_sub_genres` 或 `excluded_apps` 的项后，取前 **5 款**进入报告名单，标记 `role: "download_supplement"`、`in_report: true` 与 `include_in_auto_cr10: false`。
+   - 对未开启下载增补的品类（`merge`、`match_3`），下载榜仅作辅助参照，不因下载榜额外扩编报告名单或发现池。
 3. **单一标签缺口白名单特例（仅 `full` 模式 `hybrid_puzzle`）**：
-   - 仅按 `configs/subgenres.json` 的 `hybrid_puzzle.whitelist_exceptions` 纳入 `Match Factory!`（已核实美区 iOS `6449094229`，ST 标为 `Puzzle / Match Pair / Casual`），用 `sensortower-search-entities` 取得 `unified_app_id` 后合入 `hybrid_puzzle` 展示清单；标记 `role: "whitelist_exception"` 与 `include_in_auto_cr10: false`，**绝不放开整个 `Match Pair + Casual` 过滤池**。
+   - 仅按 `configs/subgenres.json` 的 `hybrid_puzzle.whitelist_exceptions` 纳入 `Match Factory!`（已核实美区 iOS `6449094229`，ST 标为 `Puzzle / Match Pair / Casual`），用 `sensortower-search-entities` 取得 `unified_app_id` 后合入 `hybrid_puzzle` 报告名单。标记 `role: "whitelist_exception"`、`in_report: true` 与 `include_in_auto_cr10: false`。**绝不放开整个 `Match Pair + Casual` 过滤池**。
 4. **跨列去重与边缘 `get-sub-app-details` 核查**：
    - 展示顺序由 `display_order` 决定（`merge > match_3 > hybrid_puzzle > simulation`）。同一 `unified_app_id` 跨品类命中时，用 `cross_category_priority` 归列（`merge > match_3 > simulation > hybrid_puzzle`），每款产品只计一次。
-   - 对 `simulation` 命中 `Simulator` 子类但名称疑似非商业拟真（载具/物理/恶作剧）的产品，以及 `hybrid_puzzle` 榜中名称含 `Merge` / `Word` / `Trivia` / `Sneak` 的边缘产品，调用 `sensortower-get-sub-app-details(app_id=<ios_id>, country="US")` 查验 `game_intel_data`；确认不符口径者移出主池并记录到 `product_roster.json` 的 `excluded_audit` 供附录披露。
+   - 对 `simulation` 命中 `Simulator` 子类但名称疑似非商业拟真（载具/物理/恶作剧）的产品，以及 `hybrid_puzzle` 榜中名称含 `Merge` / `Word` / `Trivia` / `Sneak` 的边缘产品，调用 `sensortower-get-sub-app-details(app_id=<ios_id>, country="US")` 查验 `game_intel_data`；确认不符口径者移出候选名单并记录到 `product_roster.json` 的 `excluded_audit` 供附录披露。
+5. **120 款发现池与报告名单的两阶段分工**
+   - **Phase 1（报告名单，`in_report: true`）**。按 `cross_category_priority` 跑完四品类，锁定各品类收入主榜前 10 名（`role: "top10_revenue"`，`include_in_auto_cr10: true`）、混变益智和模拟经营各 5 个下载增补席（`include_in_auto_cr10: false`）、混变益智白名单特例 `Match Factory!`（`include_in_auto_cr10: false`），以及按 3.3 定选的各品类近一年真新品 5 席。`pilot` 仅跑合成报告名单，跳过腰部扩充。
+   - **Phase 2（仅发现池腰部，`role: "discovery_waist"`，`in_report: false`，`include_in_auto_cr10: false`）**。`full` 模式按 `cross_category_priority` 依次扫描各品类收入主榜（上限 50），从第 11 名起顺延，跳过已入任一品类报告名单、命中排除表或已归属更高优先级品类的产品，连同报告名单补满每品类 30 款，四品类合计 120 款，保留其他品类的报告保底席。
+   - 仅发现池腰部（`discovery_waist`，`in_report: false`）只做打标富化，6 个月 ST 月序列与图标一律跳过，不进报告名单、`market_input.json`、CR10 与排行图。
 
 ### 3.3 新品初筛与真新品核验（Step 1.3）
 1. **ST 前置初筛**。取 `run_state.json` 的 `Release Date (WW)` 月枚举（`YYYY/MM`），叠加 `unified_app_primary_categories: ["6014"]`、`custom_fields_include_unified_apps: false` 与本品类过滤条件。在近 3 个完整自然月内分别拉收入、下载 Top20，开启 `include_app_details: true`。
@@ -78,15 +84,15 @@
    - 第 5 席与第 6 名的净收入差额相对差按 `(第 5 席净收入差额 − 第 6 名净收入差额) / 第 5 席净收入差额` 计算。低于 `15%` 时，第 5 席输出 `is_boundary_seat: true`，新品审计表披露第 6 名两段三个月净收入合计、净收入差额及同期下载增量的实数。第 6 名缺席或第 5 席净收入差额为零时，审计表注明相对差无法计算。正文不得用单一边界席推导题材趋势。
 
 ### 3.4 批量 6 个月序列与四品类分轮富化上限（Step 1.4 – 1.5）
-1. **批量拉序列（Step 1.4）**。将 Top10、下载增补、白名单特例与待核 ST 新品候选按 `unified_app_id` 全局去重，分批（每批 ≤100 个）调用 `sensortower-get-app-performance-metrics` 拉取 6 个完整自然月的收入与下载，再按 3.3 冻结名单。纯第三方线索只留审计。冻结池内产品的六个月净收入合计记为 `frozen_roster_6m_revenue_usd`，仅用于池内 Tag 占比。合成 CR10 的分母为同期合成全大盘净收入。
-2. **单品富化（Step 1.5）**：对去重后的每款产品采集三类材料：
+1. **批量拉序列（Step 1.4）**。仅对报告名单（`in_report: true`）中的 Top10、下载增补、白名单特例及待核 ST 新品候选，按 `unified_app_id` 全局去重，分批（每批 ≤100 个）调用 `sensortower-get-app-performance-metrics` 拉取 6 个完整自然月的收入与下载，再按 3.3 定选新品并冻结报告名单。仅发现池腰部（`discovery_waist`，`in_report: false`）跳过月序列，纯第三方线索只留审计。`frozen_roster_6m_revenue_usd` 仅计报告名单内产品的 6 个月净收入，用于报告名单内的 Tag 占比。合成 CR10 的分母为同期合成全大盘净收入。
+2. **单品富化（Step 1.5）**。为 `full` 模式下全量 120 款发现池采集 ST 评论、商店元数据与最多 5 张核心商店截图，并按品类批量取买量辅证。`pilot` 的富化范围为合成报告名单。
    - **ST 评论**：调 `get-app-reviews-text` 查近 60–90 天美区 iOS 英文评论（`limit=30`）；无美区 iOS 时改查 Android `languages: ["en"]`。
    - **商店元数据与截图**：按 ST `sub_apps` 构造 `app_key` 调 `app_info`（必验 `APP_ID != null`，同时识别 `publisher_area` 是否纯中国大陆发行以置 `cn_ios_only` 标记）与 `app_detail_desc`（取英文完整描述与最多 5 张 `screenshot_urls`）。凡入围产品的 ST 回执缺 `publisher_name`，均用第三方元数据 `app_info` 回填 `publisher_name`。在审计中记录回填来源，ST 数值沿用原回执。
-   - **买量辅证与图标索引（按品类批量）**：每品类调 1 次 `competitor_category_rankings(dim="m_app_id")` 对齐 `m_app_id` 与图标，再批量调 1–2 次 `material_appgrowing` 取高曝光前 3–5 条英文 slogan。
+   - **买量辅证与图标索引（按品类批量）**。每品类调 1 次 `competitor_category_rankings(dim="m_app_id")` 对齐 `m_app_id`，再按分片批量调 1–2 次 `material_appgrowing`，为每款产品取高曝光前 3–5 条英文 slogan。`gameIcon` 仅供报告名单下载图标，腰部跳过。
 3. **四品类调用量硬上限与子代理分片**：
-   - **单会话/单子代理的逐个富化调用硬上限为 50 次**（对应约 13–17 款产品 × 3 次逐个调用 + 2 次批量调用）。
+   - **单会话／单子代理的逐个富化调用硬上限为 50 次**。ST 评论、`app_info` 和 `app_detail_desc` 计入逐个调用，按品类拉取买量辅证计为批量调用。
    - `pilot`（合成约 13–15 款，约 45 次）：在主会话 Round 1 内一次完成。
-   - `full` 模式由主会话完成 Step 1.0–1.4 后，按品类拉起最多 **4 个 `isolation: "remote"` 子代理**（严禁 `worktree`）。每个子代理优先负责一个品类，首步跑只读 MCP 探针，原始响应直接写入共享的 `<报告目录>/research/raw/`。单品类超出子代理调用上限的部分由主会话接手。
+   - `full` 模式由主会话完成 Step 1.0–1.4 并补满发现池后，将每品类 30 款拆分给 2 个 `isolation: "remote"` 子代理（共 8 个分片，覆盖 120 款，严禁 `worktree`）。每个子代理不超过 15 款与 45 次逐个富化调用，守住单子代理 50 次硬上限。各子代理先跑只读 MCP 探针，原始响应直接写入共享的 `<报告目录>/research/raw/`。
 
 ---
 
@@ -110,8 +116,8 @@
    ```
    （对其余品类 `*_rank_spec.json` 与 `merge_dual_axis_spec.json` 依次运行 `research_tools.py chart`。）
 3. `data_pipeline.py build` 自动完成：
-   - 下载每款产品 1 张图标至 `research/media/icons/`（供内嵌 HTML）与最多 5 张核心商店截图至 `research/media/screenshots/`（供 Stage 2 读图，**不内嵌进 HTML**）；
-   - 生成 `product_roster.json`、`market_input.json`（含 `merge` 月度序列与 `subgenre_breakdown_audit`、前后 3 月 `sum`、`percent_change`、`contribution`、`ratio` 近似 RPD、`concentration` CR10）与 `tagging_input_bundle.json`；
+   - 仅对报告名单（`in_report: true`）下载每款 1 张图标至 `research/media/icons/`（供内嵌 HTML），仅发现池腰部（`in_report: false`）跳过图标下载。全量 120 款发现池每款下载最多 5 张核心商店截图至 `research/media/screenshots/`，供 Stage 2 读图，截图不内嵌 HTML。
+   - 生成 `product_roster.json`、`market_input.json`（含 `merge` 月度序列与 `subgenre_breakdown_audit`、前后 3 月 `sum`、`percent_change`、`contribution`、`ratio` 近似 RPD、`concentration` CR10）和 `tagging_input_bundle.json`。`market_input.json`、CR10 与排行图只计报告名单的产品，`tagging_input_bundle.json` 覆盖全量 120 款发现池。
    - 更新 `research/run_state.json` 为 `stage1_done`。
 
 ---
