@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-placeholder="true">[占位] 休闲品类题材与呈现 Tag 市场研究看板样板</title>
   <link rel="stylesheet" href="report.css" data-template-preview>
+  <style>[[style]]</style>
 </head>
 <body class="mode-pilot">
   <div class="dash-layout">
@@ -50,10 +51,10 @@
           <div class="kpi-card"><div class="kpi-label">Casual 宏观 6 月净收入</div><div class="kpi-val" data-placeholder="true">[ST 绑定值]</div></div>
           <div class="kpi-card"><div class="kpi-label">Casual 宏观 6 月下载量</div><div class="kpi-val" data-placeholder="true">[ST 绑定值]</div></div>
           <div class="kpi-card"><div class="kpi-label">合成 6 月净收入</div><div class="kpi-val" data-placeholder="true">[ST 预聚合值]</div></div>
-          <div class="kpi-card"><div class="kpi-label">近 3 月环比领先赛道</div><div class="kpi-val" data-placeholder="true">[ST 绑定百分比]</div></div>
+          <div class="kpi-card"><div class="kpi-label">近 3 个月净收入环比领先赛道</div><div class="kpi-val" data-placeholder="true">[ST 绑定百分比]</div></div>
         </div>
         <div class="overview-takeaway" data-placeholder="true">
-          <p><strong>静态样板说明</strong>：正式交付稿由 <code>compile_report.py</code> 自动生成，不手写长篇 HTML。本页仅用于直接浏览器双击预览七区视觉结构、纯 CSS 品类 Tab 切换、卡片栅格、热力矩阵与打印全展开效果。两档脚本策略：<code>pilot</code> 严格 <strong>0 个 &lt;script&gt;</strong>；<code>full</code> 仅放行 1 个带 <code>data-approved-inline="dashboard-ui"</code> 且 ≤150 行的无外链内联脚本（禁脚本时页面仍 100% 可读）。</p>
+          <p>本看板面向用研团队内部筛选题材，基于 Sensor Tower 全球双端合并估算与受控三轴 Tag 词表（共 [词表词数] 词，盲态重测主题材一致率 [一致率]），以 [标签发现池款数] 款标签发现池收敛词表、按 [报告名单款数] 款报告名单核算供给。整理出 [候选方向条数] 条候选方向。</p>
         </div>
         <div class="opp-mini-grid">
           <article class="opp-mini-card" data-placeholder="true">
@@ -61,9 +62,10 @@
               <span class="badge badge-opp">[机会类型：画风差异]</span>
               <a class="opp-jump" href="#opp-placeholder_01">查看详情</a>
             </div>
-            <h3>[占位：机会方向标题 1]</h3>
+            <h3>[一级题材 › 二级题材]</h3>
+            <p class="opp-pres-line"><strong>建议呈现</strong>：[呈现词条]</p>
             <div class="pill-row">
-              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[主题材 Tag]</a>
+              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[一级题材 › 二级题材]</a>
               <a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[呈现 Tag]</a>
               <a class="tag-pill axis-fusion_secondary" href="#tag-placeholder_fusion">[融合 Tag]</a>
             </div>
@@ -74,9 +76,10 @@
               <span class="badge badge-opp">[机会类型：合成空白]</span>
               <a class="opp-jump" href="#opp-placeholder_02">查看详情</a>
             </div>
-            <h3>[占位：机会方向标题 2]</h3>
+            <h3>[一级题材 › 二级题材]</h3>
+            <p class="opp-pres-line"><strong>建议呈现</strong>：[呈现词条]</p>
             <div class="pill-row">
-              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[主题材 Tag]</a>
+              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[一级题材 › 二级题材]</a>
               <a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[呈现 Tag]</a>
             </div>
             <p>[占位：一句话概括跨品类外溢供给差及新品验证状态。]</p>
@@ -100,7 +103,7 @@
               <tr>
                 <th data-sort-col="0">研究品类</th>
                 <th data-sort-col="1">近 6 个月净收入</th>
-                <th data-sort-col="2">近 6 个月下载</th>
+                <th data-sort-col="2">近 6 个月下载量</th>
                 <th data-sort-col="3">近 3 月收入环比</th>
                 <th data-sort-col="4">市场 CR10</th>
                 <th data-sort-col="5">近似 RPD</th>
@@ -124,7 +127,7 @@
                 <td class="num">[绑定值]</td>
               </tr>
               <tr data-placeholder="true">
-                <td><a href="#panel-hybrid_puzzle">混变益智另计</a></td>
+                <td><a href="#panel-hybrid_puzzle">混变益智</a></td>
                 <td class="num">[绑定值]</td>
                 <td class="num">[绑定值]</td>
                 <td class="num">[绑定%]</td>
@@ -142,6 +145,7 @@
             </tbody>
           </table>
         </div>
+        <p class="muted">混变益智与合成、三消、模拟经营维度正交，不与其余三类相加求和。</p>
         <details class="info-fold">
           <summary>查看统计口径说明</summary>
           <ul>
@@ -154,11 +158,12 @@
       <!-- 2. 标签分布矩阵与立项方向 -->
       <section id="sec-matrix" class="dash-section">
         <h2>2. 标签分布矩阵与立项方向</h2>
+        <h3 class="subsec-title">2.1 跨品类标签供给矩阵</h3>
         <p class="muted">按主题材与呈现两段展示各品类覆盖度与 6 个月 ST 净收入合计。</p>
         <div class="table-wrap">
           <table class="data-table matrix-table">
             <thead>
-              <tr><th>标签</th><th>合成</th><th>三消</th><th>混变益智另计</th><th>模拟经营</th><th>合成供给状态</th></tr>
+              <tr><th>标签</th><th>合成</th><th>三消</th><th>混变益智</th><th>模拟经营</th><th>合成供给状态</th></tr>
             </thead>
             <tbody>
               <tr class="group-divider"><td colspan="6">一、主题材轴（Theme Primary）</td></tr>
@@ -168,7 +173,7 @@
                 <td class="heat-moderate"><strong>[款数]</strong> · [金额]</td>
                 <td class="heat-crowded"><strong>[款数]</strong> · [金额]</td>
                 <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
-                <td><span class="signal-badge sig-spillover_gap">合成空白</span></td>
+                <td><span class="signal-badge sig-spillover_gap"><span class="sig-main">供给不足</span><span class="sig-sub">（合成空白）</span></span></td>
               </tr>
               <tr data-placeholder="true">
                 <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[合成偏少示例]</a></td>
@@ -176,7 +181,7 @@
                 <td class="heat-moderate"><strong>[款数]</strong> · [金额]</td>
                 <td class="heat-absent">—</td>
                 <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
-                <td><span class="signal-badge sig-low_supply">合成偏少</span></td>
+                <td><span class="signal-badge sig-low_supply"><span class="sig-main">供给不足</span><span class="sig-sub">（合成偏少）</span></span></td>
               </tr>
               <tr data-placeholder="true">
                 <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[合成常规示例]</a></td>
@@ -184,7 +189,7 @@
                 <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
                 <td class="heat-absent">—</td>
                 <td class="heat-absent">—</td>
-                <td><span class="signal-badge sig-merge_regular">合成常规</span></td>
+                <td><span class="signal-badge sig-merge_regular"><span class="sig-main">供给充足</span><span class="sig-sub">（合成常规）</span></span></td>
               </tr>
               <tr class="group-divider"><td colspan="6">二、呈现轴（Presentation）</td></tr>
               <tr data-placeholder="true">
@@ -193,7 +198,7 @@
                 <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
                 <td class="heat-absent">—</td>
                 <td class="heat-absent">—</td>
-                <td><span class="signal-badge sig-crowded">合成扎堆</span></td>
+                <td><span class="signal-badge sig-crowded"><span class="sig-main">供给充足</span><span class="sig-sub">（合成扎堆）</span></span></td>
               </tr>
               <tr data-placeholder="true">
                 <td><a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[样本待观察示例]</a></td>
@@ -201,20 +206,24 @@
                 <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
                 <td class="heat-absent">—</td>
                 <td class="heat-absent">—</td>
-                <td><span class="signal-badge sig-niche_watch">样本待观察</span></td>
+                <td><span class="signal-badge sig-niche_watch"><span class="sig-main">需求存疑</span><span class="sig-sub">（样本待观察）</span></span></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="muted">本矩阵的 [报告名单款数] 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，各品类格的产品款数与 6 个月 ST 净收入只按报告名单核算，仅在发现池命中、报告名单零命中的词条保留观察行，四格标 —、旁注「仅腰部发现」且状态锁定「样本待观察」；合成空白只表示报告名单内无对应产品，不代表市场腰部无供给。</p>
+        <p class="muted">本矩阵以 [标签发现池款数] 款标签发现池收敛词表，本表的 [报告名单款数] 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，仅在发现池命中、报告名单零命中的词条保留观察行，四格标 —、旁注「仅腰部发现」且状态锁定「需求存疑（样本待观察）」；「供给不足（合成空白）」仅表示报告名单内无对应产品，不代表市场腰部无供给。混变益智与合成、三消、模拟经营维度正交，不与其余三类相加求和。</p>
+        <p class="muted matrix-signal-note">合成供给状态判据（仅按报告名单核算）：<strong>供给不足（合成空白）</strong>指合成 0 款，其余三类合计至少 2 款且近 6 个月 ST 净收入合计至少 2,000 万美元；<strong>供给不足（合成偏少）</strong>指合成 1 款且其余三类合计至少 2 款；<strong>供给充足（合成常规／合成扎堆）</strong>分别指合成命中 2 款、3 款及以上；<strong>需求存疑（样本待观察）</strong>指未达上述他类验证门槛（含仅腰部发现观察行），他类尚未跑通，不直接作蓝海推荐。</p>
+        <h3 class="subsec-title">2.2 立项方向候选</h3>
+        <p class="muted">围绕合成立项筛选供给不足或已获跨品类验证的一级 › 二级题材，供用研团队锁定下一步具体调研方向。</p>
         <div class="opp-detail-grid">
           <article id="opp-placeholder_01" class="opp-detail-card" data-placeholder="true">
             <div class="opp-detail-head">
               <span class="badge badge-opp">[机会类型：画风差异]</span>
-              <h3>[占位：机会方向标题 1]</h3>
+              <h3>[一级题材 › 二级题材]</h3>
             </div>
+            <p class="opp-pres-line"><strong>建议呈现</strong>：[呈现词条]</p>
             <div class="pill-row">
-              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[主题材 Tag]</a>
+              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[一级题材 › 二级题材]</a>
               <a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[呈现 Tag]</a>
             </div>
             <p>[占位：供给差对比读数与标杆产品 ST 绑定流水。]</p>
@@ -225,6 +234,7 @@
                 <div><strong>合成适配要点</strong><ul><li>[占位：棋盘辨识度与合成链承接条件。]</li></ul></div>
                 <div><strong>主要风险与成本</strong><ul><li>[占位：缺席原因及美术或买量代价。]</li></ul></div>
                 <div><strong>立项前验证建议</strong><ol><li>[占位：低成本前置验证实验。]</li></ol></div>
+                <div><strong>用研调研方向建议</strong><ul><li>[占位：当地历史文化、近期爆火景点、纪录片或 Steam 同题材单机口碑等检索入口。]</li></ul></div>
               </div>
               <div class="film-link-row"><a class="film-jump" href="#film-placeholder_01">影视借鉴：《[占位片名]》</a></div>
             </details>
@@ -232,10 +242,11 @@
           <article id="opp-placeholder_02" class="opp-detail-card" data-placeholder="true">
             <div class="opp-detail-head">
               <span class="badge badge-opp">[机会类型：合成空白]</span>
-              <h3>[占位：机会方向标题 2]</h3>
+              <h3>[一级题材 › 二级题材]</h3>
             </div>
+            <p class="opp-pres-line"><strong>建议呈现</strong>：[呈现词条]</p>
             <div class="pill-row">
-              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[主题材 Tag]</a>
+              <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[一级题材 › 二级题材]</a>
               <a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[呈现 Tag]</a>
             </div>
             <p>[占位：跨品类供给差与标杆产品 ST 绑定流水。]</p>
@@ -297,7 +308,7 @@
                 </div>
                 <div class="sg-kpis" data-placeholder="true">
                   <span>6 月净收入：[绑定值]</span>
-                  <span>近 3 月环比：[绑定%]</span>
+                  <span>近 3 个月净收入环比：[绑定%]</span>
                   <span>市场 CR10：[绑定%]</span>
                 </div>
               </div>
@@ -315,9 +326,10 @@
                     </div>
                   </div>
                   <div class="mini-kpi-row">
-                    <div><span>6 月净收入</span><strong>[绑定值]</strong></div>
-                    <div><span>6 月下载</span><strong>[绑定值]</strong></div>
-                    <div><span>近 3 月环比</span><strong>[绑定%]</strong></div>
+                    <div><span>近 6 个月净收入</span><strong>[绑定值]</strong></div>
+                    <div><span>近 6 个月下载量</span><strong>[绑定值]</strong></div>
+                    <div><span>累计下载量</span><strong>[绑定值]</strong><span class="lifetime-start">自 [YYYY-MM] 起</span></div>
+                    <div><span>近 3 个月净收入环比</span><strong>[绑定%]</strong></div>
                     <div><span>近似 RPD</span><strong>[绑定值]</strong></div>
                   </div>
                   <div class="pill-row">
@@ -353,9 +365,10 @@
                     </div>
                   </div>
                   <div class="mini-kpi-row">
-                    <div><span>6 月净收入</span><strong>[绑定值]</strong></div>
-                    <div><span>6 月下载</span><strong>[绑定值]</strong></div>
-                    <div><span>近 3 月环比</span><strong>[绑定%]</strong></div>
+                    <div><span>近 6 个月净收入</span><strong>[绑定值]</strong></div>
+                    <div><span>近 6 个月下载量</span><strong>[绑定值]</strong></div>
+                    <div><span>累计下载量</span><strong>[绑定值]</strong><span class="lifetime-start">自 [YYYY-MM] 起</span></div>
+                    <div><span>近 3 个月净收入环比</span><strong>[绑定%]</strong></div>
                     <div><span>近似 RPD</span><strong>[绑定值]</strong></div>
                   </div>
                   <div class="pill-row">
@@ -373,9 +386,9 @@
                 <summary>查看本品类完整数值对比表（折叠收置，按需展开核数）</summary>
                 <div class="table-wrap">
                   <table class="data-table sortable-table">
-                    <thead><tr><th data-sort-col="0">位次</th><th data-sort-col="1">产品</th><th data-sort-col="2">发行商</th><th data-sort-col="3">6月净收入</th><th data-sort-col="4">6月下载</th><th data-sort-col="5">近3月环比</th><th data-sort-col="6">近似RPD</th><th>标签</th></tr></thead>
+                    <thead><tr><th data-sort-col="0">位次</th><th data-sort-col="1">产品</th><th data-sort-col="2">发行商</th><th data-sort-col="3">近 6 个月净收入</th><th data-sort-col="4">近 6 个月下载量</th><th data-sort-col="5">累计下载量</th><th data-sort-col="6">近 3 个月净收入环比</th><th data-sort-col="7">近似 RPD</th><th>标签</th></tr></thead>
                     <tbody>
-                      <tr data-placeholder="true"><td>#1</td><td>[样本产品 A]</td><td>[发行商]</td><td class="num">[绑定值]</td><td class="num">[绑定值]</td><td class="num">[绑定%]</td><td class="num">[绑定值]</td><td>[Tag 胶囊]</td></tr>
+                      <tr data-placeholder="true"><td>#1</td><td>[样本产品 A]</td><td>[发行商]</td><td class="num">[绑定值]</td><td class="num">[绑定值]</td><td class="num">[绑定值]<span class="lifetime-start">自 [YYYY-MM] 起</span></td><td class="num">[绑定%]</td><td class="num">[绑定值]</td><td>[Tag 胶囊]</td></tr>
                     </tbody>
                   </table>
                 </div>
@@ -401,7 +414,8 @@
             </div>
             <div class="new-metrics">
               <span>首发日：[YYYY-MM-DD]</span>
-              <span>近 3 月收入：[绑定值]</span>
+              <span>近 3 个月净收入：[绑定值]</span>
+              <span>累计下载量：[绑定值] · 自 [YYYY-MM] 起</span>
               <span>近 3 月收入增量：[绑定绝对增量]</span>
               <span>近 3 月下载增量：[绑定绝对增量]</span>
             </div>

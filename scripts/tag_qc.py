@@ -737,6 +737,90 @@ def _signoff_table(title, headers, rows, markdown=False):
             f'<thead>{row("th", headers)}</thead><tbody>{"".join(row("td", values) for values in rows)}</tbody></table></div>')
 
 
+def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings, preset):
+    from report_view import E
+
+    genre_labels = {"merge": "合成", "match_3": "三消", "hybrid_puzzle": "混变益智", "simulation": "模拟经营"}
+    roster_genres = {uid: product.get("primary_subgenre") for uid, product in roster.items()}
+    theme_pool = set(roster_genres)
+    present_genres = set(roster_genres.values())
+    genres = [genre for genre in genre_labels if preset == "full" or genre == "merge" or genre in present_genres]
+    title = "一级题材 › 二级题材 × 品类分布矩阵"
+    headers = ("二级题材（tag_id）", *(genre_labels[genre] for genre in genres), "合计（报告 / 发现池）", "状态提示")
+    heat_classes = ("heat-absent", "heat-singleton", "heat-moderate", "heat-moderate", "heat-crowded")
+    warned = {warning["tag_id"] for warning in warnings}
+    theme_groups = defaultdict(list)
+    presentation_ids = []
+    for tid, item in entries.items():
+        if item["axis"] == "theme_primary":
+            theme_groups[item.get("parent_domain")].append(tid)
+        elif item["axis"] == "presentation":
+            presentation_ids.append(tid)
+
+    domain_groups = [(domain_label, theme_groups.pop(domain_id, [])) for domain_id, domain_label in domains.items()]
+    if theme_groups:
+        domain_groups.append(("未归组主题材", [tid for theme_ids in theme_groups.values() for tid in theme_ids]))
+
+    html_rows, md_rows, pairs = [], [], []
+    for domain_label, theme_ids in domain_groups:
+        if not theme_ids:
+            continue
+        html_rows.append(f'<tr class="group-divider"><td colspan="{len(headers)}">{E(domain_label)}</td></tr>')
+        for tid in sorted(theme_ids, key=lambda tid: (-len(hits_by_id.get(tid, set()) & report_uids),
+                                                      -len(hits_by_id.get(tid, set()) & theme_pool), tid)):
+            item = entries[tid]
+            label = item["label_zh"]
+            theme_label = f"{domain_label} › {label}"
+            pool_hits = hits_by_id.get(tid, set()) & theme_pool
+            report_hits = pool_hits & report_uids
+            pool_counts = Counter(roster_genres.get(uid) for uid in pool_hits)
+            report_counts = Counter(roster_genres.get(uid) for uid in report_hits)
+            cells, md_cells = [], []
+            for genre in genres:
+                pool_count, report_count = pool_counts[genre], report_counts[genre]
+                heat = heat_classes[min(report_count, 4)]
+                count_text = f"{report_count} 款" if pool_count else "—"
+                count_html = f"<strong>{count_text}</strong>" if report_count else count_text
+                if pool_count > report_count:
+                    pool_note = f"（池 {pool_count}）"
+                    count_html += f" <small>{pool_note}</small>"
+                    count_text += f" {pool_note}"
+                cells.append(f'<td class="{heat}">{count_html}</td>')
+                md_cells.append(count_text)
+            statuses = []
+            if pool_hits and not report_hits:
+                statuses.append(("badge-muted", f"仅腰部发现（池 {len(pool_hits)} 款）"))
+            if item.get("emerging"):
+                statuses.append(("badge-muted", "近一年新品词"))
+            if tid in warned:
+                statuses.append(("badge-warn", "有告警"))
+            total = f"{len(report_hits)} / {len(pool_hits)} 款"
+            status_html = " ".join(f'<span class="badge {style}">{text}</span>' for style, text in statuses) or "常规"
+            html_rows.append(f'<tr><th scope="row">{E(label)} <small>（{E(tid)}）</small></th>{"".join(cells)}'
+                             f'<td>{total}</td><td>{status_html}</td></tr>')
+            md_rows.append((f"{theme_label}（{tid}）", *md_cells, total, "、".join(text for _, text in statuses) or "常规"))
+            for pres_tid in presentation_ids:
+                pair_hits = pool_hits & hits_by_id.get(pres_tid, set())
+                if pair_hits:
+                    pairs.append((theme_label, entries[pres_tid]["label_zh"], len(pair_hits), len(pair_hits & report_uids)))
+
+    head = "".join(f'<th scope="col">{E(header)}</th>' for header in headers)
+    matrix = (f'<div class="table-wrap"><table class="data-table matrix-table"><caption>{title}</caption>'
+              f'<thead><tr>{head}</tr></thead><tbody>{"".join(html_rows)}</tbody></table></div>')
+    pairs.sort(key=lambda row: (-row[2], row[0], row[1]))
+    cross_title = "预标组合前 20 组"
+    cross_headers = ("一级 › 二级题材", "呈现词", "发现池款数", "报告名单款数")
+    top_pairs = pairs[:20]
+    cross = _signoff_table(cross_title, cross_headers, top_pairs)
+    html = ('<section class="dash-section signoff-matrix-section" id="signoff-matrix">'
+            '<h2>题材与呈现分布矩阵（中间节点审阅视图）</h2>' + matrix
+            + '<p class="muted">按名单主品类（primary_subgenre）归列计数，与看板第 2 区矩阵同口径。</p>'
+            + '<details class="info-fold" open><summary>查看「主题材 × 呈现」预标交叉表</summary>' + cross + '</details></section>')
+    markdown = _signoff_table(title, headers, md_rows, markdown=True)
+    markdown += _signoff_table(cross_title, cross_headers, top_pairs, markdown=True)
+    return html, markdown
+
+
 def _signoff_sample_ids(roster, units, l3_ids, changed_ids):
     ids = sorted(roster, key=lambda uid: (roster[uid].get("subgenre_rank") or float("inf"), uid))
     priorities = [ids[0]] if ids else []
@@ -825,6 +909,7 @@ def cmd_render_signoff(args) -> int:
     dispositions = {"exceeds recommended": "保留当前短词或缩短词名", "one hit without emerging=true": "核对实证后决定保留或归入近义标签",
                     "official morphemes in label_zh": "核对词名是否需要改为具体对象", "small_denominator": "记录小分母，扩样后复核"}
     warnings = result["warnings_structured"]
+    matrix_html, matrix_md = _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings, args.preset)
     warning_table = ("告警", ("词条、告警原文与处置",), [
         (f"{w['tag_id']}｜{w['message']}\n处置  {dispositions.get(w['warning_type'], '复核两层集中度说明，裁定保留或拆分标签')}",)
         for w in warnings
@@ -910,14 +995,16 @@ def cmd_render_signoff(args) -> int:
 <p><a href="#script_gate_receipt">查看脚本绿灯回执</a></p><pre>{hash_lines}</pre>
 <details id="script_gate_receipt"><summary>脚本绿灯回执</summary><pre>{E(json.dumps(receipt, ensure_ascii=False, indent=2))}</pre></details></header>
 <section class="dash-section"><h2>决策卡</h2>{''.join(cards)}</section>{diff_html}
-<section class="dash-section"><h2>{len(samples)} 款样例</h2>{sample_cards}</section>
+{matrix_html}
 <section class="dash-section signoff-axis-table" id="axes"><h2>三轴总览</h2>{tables}</section>
+<section class="dash-section"><h2>{len(samples)} 款样例</h2>{sample_cards}</section>
 <details class="dash-section"><summary>附录</summary><h3 id="warnings">告警与处置</h3>{_signoff_table(*warning_table)}
 <h3 id="concentration">两层集中度</h3>{groups}{products}<h3>判定单元与 L3</h3>{_signoff_table(*unit_table)}
 <h3 id="fusion_zero_audit">融合归零审计</h3><pre>{E(audit)}</pre></details></main></body></html>"""
     markdown = (f"# 词表签字 · {args.preset}\n\n发现池分母 {discovery_denom} 款，报告名单分母 {report_denom} 款。\n\n"
                 f"{coverage}\n\n" + "\n".join(f"- {line}" for line in hash_lines.splitlines())
-                + "\n\n## 三轴总览\n\n" + "".join(_signoff_table(*table, markdown=True) for table in axis_tables)
+                + "\n\n## 题材 × 品类分布矩阵\n\n" + matrix_md
+                + "## 三轴总览\n\n" + "".join(_signoff_table(*table, markdown=True) for table in axis_tables)
                 + "## 告警\n\n" + _signoff_table(*warning_table, markdown=True) + "## 判定单元与 L3\n\n"
                 + _signoff_table(*unit_table, markdown=True) + f"## {len(samples)} 款样例\n\n"
                 + "".join(f"### {E(title)}\n\n{E(tags)}\n\n{E(source)}\n\n" for title, tags, source in samples)

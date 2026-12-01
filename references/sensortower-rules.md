@@ -30,6 +30,8 @@
 | `sensortower-get-app-reviews-text` | 打标用玩家评论原文样本 | iOS：`os: "ios", app_id: "<ios_id>", regions: ["US"], languages: []`；Android：`os: "android", app_id: "<pkg>", regions: [], languages: ["en"]`；`start_date`、`end_date`、`limit: 30`、`page: 1`、`sort_by: "date"`、`sort_order: "desc"` | **绝不在同一次调用里混用 iOS `regions` 与 Android `languages`**；单页上限 200；查询超过约 93 天前的旧评论可能触发 HTTP 403，优先查近 60–90 天 |
 | `sensortower-list-custom-fields` | 按需核查枚举字段名 | `{"os": "all"}` | 返回约 2,365 个字段（~27 万字符），触发落盘属正常现象，不是失败；仅在 `configs/subgenres.json` 需验证新枚举时调用 |
 
+- 累计下载量走 `sensortower-get-app-performance-metrics`，从产品月度序列中最早出现正值的月份计到市场统计窗末日。上线前月份按有效零值处理，无正值月的产品不写累计记录。 `missing_months` 只统计累计窗内的缺月。发行日缺失时，查询从 2018 年 1 月开始。若该月就是首个正值月，累计记录的局限会注明从该月起算，可能短于真实累计期。
+
 ---
 
 ## 三、明令禁用的失效接口

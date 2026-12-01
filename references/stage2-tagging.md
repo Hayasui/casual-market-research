@@ -136,7 +136,7 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 
 ---
 
-## 三、Pass 1.5：词表收敛与人工签字（全流程唯一人工停点）
+## 三、Pass 1.5：词表收敛与人工签字（全流程唯一中间节点）
 
 ### 两段闸门
 
@@ -259,8 +259,8 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
    | 1 | 顶栏 | 本轮范围、脚本绿灯回执入口，以及融合轴允许部分产品留空的覆盖率提示 |
    | 2 | 3–5 张拍板决策卡 | 每张写清发生了什么、为何需人工拍板、默认与备选方案，以及可直接回复的一句话 |
    | 3 | 轮次 diff | 用 `--prev-vocab` 传入 `prev_vocab_draft.json`，按 `tag_id` 对照新增、删除、改名、边界与命中变化 |
-   | 4 | 5 款样例 | 展示预标结果与证据定位，优先覆盖易混边界、实机降级和本轮变更 |
-   | 5 | 三轴总览 | 按主题材、呈现、融合列出词条、定义、纳入例、排除例、命中数与占比，并挂接词条 diff |
+   | 4 | 分布矩阵与三轴总览 | 决策卡和可选的轮次 diff 之后，展示与看板同构的「一级 › 二级题材 × 品类热力矩阵」及「主题材 × 呈现交叉表」。三轴完整词典表紧随其后，按主题材、呈现、融合列出词条、定义、纳入例、排除例及发现池和报告名单各自的命中数与占比，供逐词核查 |
+   | 5 | 5 款样例 | 展示预标结果与证据定位，优先覆盖易混边界、实机降级和本轮变更 |
 
    首轮没有 `--prev-vocab` 时省略轮次 diff 区块，只在顶栏以灰字注明「首轮无前稿」。
    页尾用一个折叠的 `<details>` 附录，依次展示带处置列的告警表、两层集中度表或呈现轴冻结说明、判定单元与 `L3` 表、`fusion_zero_audit`。判定单元与 `L3` 表按品类列四种 `visual_unit` 的产品数，标出 `L3` 缺半边、`L2` 零实机图与补图结果。
@@ -541,7 +541,7 @@ python -B <Skill目录>/scripts/tag_qc.py validate-tags \
         --bundle <报告目录>/research/data/tagging_input_bundle.json \
         --output <报告目录>/research/data/tagged_corpus.json
       ```
-   - `tagged_corpus.json` 的 `qc_summary.protocol_disclosure` 沿用 `qc_report.json` 中的披露。`finalize` 通过后，调用阶段收口命令（校验 Stage 2 产物并同步落盘 `research/run_state.json`、`research/handoff_resume.md`、`research/data/packet_manifest.json` 三件套，将状态更新为 `stage2_verified`；非停点阶段严禁生成 `handoff_questions.md`）：
+   - `tagged_corpus.json` 的 `qc_summary.protocol_disclosure` 沿用 `qc_report.json` 中的披露。`finalize` 通过后，调用阶段收口命令（校验 Stage 2 产物并同步落盘 `research/run_state.json`、`research/handoff_resume.md`、`research/data/packet_manifest.json` 三件套，将状态更新为 `stage2_verified`；未到中间节点时严禁生成 `handoff_questions.md`）：
      ```text
      python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage2_verified
      ```

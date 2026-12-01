@@ -9,7 +9,8 @@ def resolve(reference, normal, calculated):
     dataset = reference.get("dataset", "calculated")
     pointer = reference["json_pointer"]
     pools = {"normalized": (normal, {"metrics"}),
-             "calculated": (calculated, {"cells", "totals", "interval_observations", "yoy", "derived", "trends", "observation_stats"})}
+             "calculated": (calculated, {"cells", "totals", "lifetime_totals", "interval_observations",
+                                         "yoy", "derived", "trends", "observation_stats"})}
     if dataset not in pools or len(pointer.split("/")) < 3 or pointer.split("/")[1] not in pools[dataset][1]:
         raise ValueError("metric_ref must select a normalized/calculated metric record")
     record = pointer_value(pools[dataset][0], pointer)
@@ -17,7 +18,7 @@ def resolve(reference, normal, calculated):
         raise ValueError("metric_ref must select a whole evidence-bound record")
     if dataset == "normalized":
         identity = ("entity_type", "entity_id", "country", "platform", "metric", "period")
-        resolved = [r for r in calculated.get("cells", []) + calculated.get("totals", [])
+        resolved = [r for pool in ("cells", "totals", "lifetime_totals") for r in calculated.get(pool, [])
                     if all(r.get(k) == record.get(k) for k in identity)]
         if any(r.get("status") in {"conflict"} for r in resolved):
             raise ValueError("conflicting metrics cannot be inserted as report values")

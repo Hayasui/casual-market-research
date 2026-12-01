@@ -538,6 +538,7 @@ html.js-enabled .dashboard-filter-bar { display: block; }
 }
 .mini-kpi-row > div { min-width: 0; }
 .mini-kpi-row span { display: block; font-size: 10.5px; color: var(--muted); }
+span.lifetime-start { display: block; font-size: 9.5px; color: var(--muted); }
 .mini-kpi-row strong {
   display: block;
   font-size: 12px;
@@ -578,6 +579,8 @@ html.js-enabled .dashboard-filter-bar { display: block; }
 .new-metrics { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: #364b52; margin-bottom: 6px; }
 
 /* Section 4: 4-Tier Supply-Gap Heatmap Matrix & Opportunity Cards */
+.subsec-title { margin: 18px 0 8px; font-size: 15px; }
+h2 + .subsec-title { margin-top: 6px; }
 .matrix-table td { font-size: 12px; line-height: 1.45; }
 .matrix-table tr.group-divider td {
   background: #e9f0ec;
@@ -597,11 +600,15 @@ td.heat-moderate { background: #e6f4ec; color: #165947; }
 td.heat-crowded { background: #c9e6d8; color: #0d3e31; }
 td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
 
+.signal-badge { display: inline-block; white-space: normal; text-align: center; line-height: 1.35; border-radius: 6px; padding: 3px 7px; }
+.signal-badge .sig-main, .signal-badge .sig-sub { display: inline-block; white-space: nowrap; }
 .sig-spillover_gap { background: #daf2e7; color: #0e5a44; border: 1px solid #9bd6bc; }
 .sig-low_supply { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-line); }
 .sig-merge_regular { background: #f1f7f2; color: #2f5c46; border: 1px solid #cbded0; }
 .sig-crowded { background: var(--red-bg); color: var(--red); border: 1px solid #e6bfb9; }
 .sig-niche_watch { background: #eef2f3; color: #566870; border: 1px solid #d4dde0; }
+
+.matrix-signal-note { margin-top: 6px; line-height: 1.55; break-inside: avoid; }
 
 .opp-detail-grid {
   display: grid;
@@ -620,6 +627,7 @@ td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
 .opp-detail-card:target { box-shadow: 0 0 0 2px rgba(22, 118, 102, 0.22); }
 .opp-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .opp-detail-head h3 { margin: 0; font-size: 16px; }
+.opp-pres-line { font-size: 12.5px; color: var(--muted); margin: 4px 0 6px; }
 .metric-ref-list { background: #f6f9f7; border-radius: 8px; padding: 8px 12px 8px 26px; font-size: 12.5px; }
 .nr-val { font-size: 12.5px; background: #f9faf9; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line-soft); }
 .opp-cols { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 8px; font-size: 12.5px; }
@@ -695,6 +703,9 @@ td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
 .note { font-size: 12px; color: var(--muted); }
 
 /* Responsive Breakpoints */
+@media (min-width: 820px) {
+  .product-card .mini-kpi-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
 @media (max-width: 1100px) {
   .dash-layout { grid-template-columns: 1fr; padding: 12px 14px 40px; }
   .dash-sidebar { position: sticky; top: 0; z-index: 20; max-height: none; border-radius: 0 0 12px 12px; }
@@ -767,6 +778,7 @@ td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
+.signoff-matrix-section .table-wrap { overflow-x: auto; max-width: 100%; }
 .signoff-axis-table .data-table { table-layout: auto; }
 .signoff-axis-table .data-table th,
 .signoff-axis-table .data-table th.num,

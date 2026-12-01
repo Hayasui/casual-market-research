@@ -357,7 +357,7 @@ def cmd_fetch_oss(args) -> int:
     return 0
 
 
-def _load_checked_raw(base_dir: Path, rel_or_abs: str):
+def _load_checked_raw(base_dir: Path, rel_or_abs: str, *, unwrap=True):
     path = Path(rel_or_abs)
     if not path.is_absolute():
         path = (base_dir / path).resolve()
@@ -365,7 +365,7 @@ def _load_checked_raw(base_dir: Path, rel_or_abs: str):
     st = payload_state(raw)
     if st["status"] == "incomplete":
         raise ValueError(f"raw file is truncated; run fetch-oss first: {safe_rel_path(path, base_dir)}")
-    return path, unwrap_mcp_payload(raw)
+    return path, unwrap_mcp_payload(raw) if unwrap else raw
 
 
 def _extract_market_monthly(raw_obj, metric: str, target_field: str | None = None,
@@ -646,6 +646,145 @@ def _load_product_series(manifest, out_dir, window, win_months, retrieved_at, st
             f"st_daily_performance_metrics coverage starts at {daily_min_date}, must be earlier than cutoff_date {cutoff_date}"
         )
     return monthly, source_ids, first_positive, daily_min_date, daily_query_start
+
+
+def _lifetime_download_batches(report_products, end_date):
+    products_by_year = {}
+    for uid, product in sorted(report_products.items()):
+        start_date = product.get("publisher_start") or product.get("effective_launch_date") or "2018-01-01"
+        start_date = f"{start_date[:7]}-01"
+        if start_date <= end_date:
+            products_by_year.setdefault(start_date[:4], []).append((uid, start_date))
+
+    batches = []
+    for _, products in sorted(products_by_year.items()):
+        for offset in range(0, len(products), 100):
+            chunk = products[offset:offset + 100]
+            batches.append({
+                "raw_file": f"research/raw/st_lifetime_dl_{len(batches) + 1}.json",
+                "params": {"unified_app_ids": [uid for uid, _ in chunk], "metric": "downloads",
+                           "os": "unified", "regions": [], "start_date": min(start for _, start in chunk),
+                           "end_date": end_date, "date_granularity": "month"},
+            })
+    return batches
+
+
+def cmd_add_lifetime_downloads(args) -> int:
+    retrieved_at = args.retrieved_at
+    if retrieved_at is not None:
+        datetime.fromisoformat(retrieved_at)
+    workspace_cfg, _, _ = load_configs()
+    out_dir = validate_out_dir(Path(args.out_dir), workspace_cfg)
+    roster = read(out_dir / "research/data/product_roster.json")
+    result_path = out_dir / "research/data/market_result.json"
+    result = read(result_path)
+    if roster["window"] != result["window"]:
+        raise ValueError("product_roster.json and market_result.json have different windows")
+    end_date = roster["window"]["end"]
+    report_products = {p["unified_app_id"]: p for p in roster["products"] if p["in_report"]}
+    batches = _lifetime_download_batches(report_products, end_date)
+    missing_raw_files = [batch["raw_file"] for batch in batches if not (out_dir / batch["raw_file"]).is_file()]
+    if len(missing_raw_files) == len(batches) and "lifetime_totals" not in result:
+        print(json.dumps({"skipped": True, "reason": "no_lifetime_raw"}))
+        return 0
+    if missing_raw_files and not args.allow_missing_batches:
+        print(json.dumps({"missing_raw_files": missing_raw_files}, ensure_ascii=False))
+        return 2
+
+    sources = {sid: source for sid, source in result["sources"].items() if not sid.startswith("st_lifetime_dl_")}
+    totals = []
+    skipped_no_positive_month = 0
+    for batch in batches:
+        raw_file, params = batch["raw_file"], batch["params"]
+        if raw_file in missing_raw_files:
+            continue
+        path, raw = _load_checked_raw(out_dir, raw_file, unwrap=False)
+        payload = unwrap_mcp_payload(raw)
+        for response in ((raw,) if payload is raw else (raw, payload)):
+            if not isinstance(response, dict):
+                continue
+            for key in ("params", "query"):
+                if key not in response:
+                    continue
+                echo = response[key]
+                if not isinstance(echo, dict):
+                    raise ValueError(f"{raw_file}: {key} must be a parameter object")
+                for field in ("metric", "os", "regions", "date_granularity"):
+                    if echo.get(field) != params[field]:
+                        raise ValueError(f"{raw_file}: {key}.{field}={echo.get(field)!r}, expected {params[field]!r}")
+        rows = payload.get("data") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list):
+            raise ValueError(f"{raw_file} must contain a list of monthly download observations")
+        sid = path.stem
+        sources[sid] = _make_clean_source(
+            METRIC_SOURCE, params, "报告名单产品全球累计下载量月度估算",
+            retrieved_at or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).date().isoformat(),
+            raw_rel=safe_rel_path(path, out_dir),
+        )
+        batch_months = set(months(params["start_date"], end_date))
+        monthly_by_uid = {uid: {} for uid in params["unified_app_ids"]}
+        for index, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                raise ValueError(f"{raw_file} row {index}: expected an observation object, got {type(row).__name__}")
+            uid = str(row.get("unified_app_id") or "").strip()
+            ym = str(row.get("date") or row.get("month") or "")[:7]
+            if not uid or not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", ym):
+                fields = ", ".join(sorted(row)) or "(none)"
+                raise ValueError(f"{raw_file} row {index}: expected unified_app_id and date or month; fields: {fields}")
+            if uid in monthly_by_uid and ym in batch_months:
+                if ym in monthly_by_uid[uid]:
+                    raise ValueError(f"{raw_file}: duplicate download rows for {uid} in {ym}")
+                monthly_by_uid[uid][ym] = _st_metric_value(row, "downloads")
+
+        for uid, monthly in monthly_by_uid.items():
+            product = report_products[uid]
+            launch_date = product.get("publisher_start") or product.get("effective_launch_date")
+            launch_month = (launch_date or "2018-01-01")[:7]
+            start_month = min(
+                (ym for ym, value in monthly.items() if ym >= launch_month and value is not None and value > 0),
+                default=None,
+            )
+            if start_month is None:
+                skipped_no_positive_month += 1
+                continue
+            lifetime_months = months(f"{start_month}-01", end_date)
+            values = [monthly[ym] for ym in lifetime_months if monthly.get(ym) is not None]
+            missing_months = len(lifetime_months) - len(values)
+            pre_positive_gap_months = sum(
+                monthly.get(ym) is None for ym in batch_months if launch_month <= ym < start_month
+            ) if launch_date else 0
+            value = sum(values, Decimal("0"))
+            scope_limitations = []
+            if not launch_date and start_month == "2018-01":
+                scope_limitations.append("发行日缺失，累计下载量从 2018 年 1 月起算，可能短于真实累计期。")
+            totals.append({
+                "entity_type": "product",
+                "entity_id": product["entity_id"],
+                "country": "global",
+                "platform": "unified",
+                "metric": "downloads_lifetime",
+                "unit": "downloads",
+                "value": number(value),
+                "value_decimal": str(value),
+                "period": {"kind": "interval", "start": f"{start_month}-01", "end": end_date},
+                "window_start_month": start_month,
+                "months_counted": len(values),
+                "missing_months": missing_months,
+                "pre_positive_gap_months": pre_positive_gap_months,
+                "status": "partial" if missing_months else "available",
+                "evidence_ids": [sid],
+                "source_group": "sensor_tower",
+                "scope_limitations": scope_limitations,
+            })
+    result.update(sources=sources, lifetime_totals=totals)
+    write(result_path, result)
+    print(json.dumps({
+        "output": str(result_path),
+        "lifetime_totals": len(totals),
+        "skipped_no_positive_month": skipped_no_positive_month,
+        "missing_raw_files": missing_raw_files,
+    }, ensure_ascii=False))
+    return 0
 
 
 def _load_union_audit(path, out_dir, sg_id, window, monthly, source_ids, retrieved_at, st_sources, *, cutoff_date):
@@ -1807,6 +1946,9 @@ def cmd_build(args) -> int:
         "chart_specs": chart_specs_written,
         "excluded_audit_count": len(excluded_audit),
         "yilan_fake_zero_detected": fake_zero_count,
+        "lifetime_download_batches": _lifetime_download_batches(
+            {uid: roster_by_uid[uid] for uid in report_uids}, window["end"],
+        ),
     }, ensure_ascii=False))
     return 0
 
@@ -2035,7 +2177,7 @@ def _render_handoff_resume(out_dir: Path, state: dict, file_count: int, corpus_o
     qc_note = f"passed={qc.get('passed')}, 主题材={qc.get('theme_primary_agreement')}, 呈现={qc.get('presentation_agreement')}, Jaccard={qc.get('mean_tag_set_overlap')}" if isinstance(qc, dict) else "未运行或无摘要"
     blockers = [f"{k}={','.join(gaps[k])}" for k in ("L1", "L2") if gaps.get(k)]
     if stage == "stage2_draft_ready":
-        blockers.append("待人工文字批复受控词表签字（唯一人工停点）")
+        blockers.append("待人工文字批复受控词表签字（唯一中间节点）")
     if stage == "delivered" and not state.get("visual_qa_passed"):
         blockers.append("browser_render_verified=false（未完成浏览器视觉目检）")
     next_cmd = _CHECKPOINT_SPECS[stage][4].format(out_dir=one(out_dir), preset=one(state.get("preset") or "pilot"))
@@ -2289,6 +2431,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--union-audit", help="Optional offline new-release union audit JSON")
     p_build.add_argument("--skip-media-download", action="store_true", help="Skip HTTP icon/screenshot download (use existing local files)")
     p_build.set_defaults(func=cmd_build)
+
+    p_lifetime = sub.add_parser("add-lifetime-downloads", help="Add Stage 1 lifetime download totals to market_result.json")
+    p_lifetime.add_argument("--out-dir", required=True, help="Report directory containing the roster and market result")
+    p_lifetime.add_argument("--allow-missing-batches", action="store_true", help="Proceed when planned raw batches are missing")
+    p_lifetime.add_argument("--retrieved-at", help="Collection date or datetime in ISO format")
+    p_lifetime.set_defaults(func=cmd_add_lifetime_downloads)
 
     p_doctor = sub.add_parser("doctor", help="Run local deterministic self-check for environment, package and out-dir boundary")
     p_doctor.add_argument("--out-dir", default=None, help="Explicit output directory outside skill dir")
