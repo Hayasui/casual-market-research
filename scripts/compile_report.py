@@ -939,6 +939,9 @@ def cmd_build(args) -> int:
     # Lookups
     vocab_map = {v["tag_id"]: v for v in corpus["vocab"]}
     parent_labels = {domain["id"]: domain["label_zh"] for domain in blacklist_cfg["primary_domains"]}
+    for old_id, new_id in (blacklist_cfg.get("legacy_domain_id_map") or {}).items():
+        if old_id not in parent_labels and new_id in parent_labels:
+            parent_labels[old_id] = parent_labels[new_id]
     tag_prod_map = {str(p["unified_app_id"]): p for p in corpus["products"]}
     bundle_prod_map = {str(p["unified_app_id"]): p for p in bundle.get("products", [])}
     # 读写两侧分开：all_prod_by_uid 是 120 款发现池，只用于例证查名与发现池命中计数；
@@ -1553,8 +1556,11 @@ def cmd_build(args) -> int:
     ) if opportunities_enabled else ""
     matrix_cols = 1 + len(all_sgs) + int(opportunities_enabled)
     theme_groups = defaultdict(list)
+    legacy_domain_map = blacklist_cfg.get("legacy_domain_id_map") or {}
     for row in matrix.get("theme_rows", []):
-        theme_groups[vocab_map[row["tag_id"]].get("parent_domain")].append(row)
+        pd = vocab_map[row["tag_id"]].get("parent_domain")
+        pd = legacy_domain_map.get(pd, pd) if isinstance(pd, str) else pd
+        theme_groups[pd].append(row)
 
     theme_parts = []
     for parent_domain, rows in theme_groups.items():

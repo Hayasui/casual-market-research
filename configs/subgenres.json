@@ -563,6 +563,10 @@
           "app_name": "My Little Universe",
           "reason": "摇杆采集打怪偏动作冒险，暂排除；若全量首轮核实业务需纳入可移出本表。",
           "status": "pending_confirm_in_full_mode"
+        },
+        {
+          "app_name": "Piano Kids - Music & Songs",
+          "reason": "儿童早教乐器与涂色活动合集，无商业模拟经营循环（云端实测模拟经营下载增补混入）。"
         }
       ],
       "download_supplement": {

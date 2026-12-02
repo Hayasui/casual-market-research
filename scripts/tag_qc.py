@@ -152,6 +152,25 @@ def normalize_term(value: str) -> str:
     return re.sub(r"[\s\-_.,!?:;/·•()（）【】\[\]\"'’]+", "", str(value or "").strip().lower())
 
 
+def _normalize_boilerplate_quote(quote: str, candidate_names: list[str]) -> str:
+    """Strip a real game-name prefix, then punctuation, leaving only letters and digits."""
+    s = str(quote or "").strip()
+    if len(s) >= 2 and (s[0], s[-1]) in {('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’")}:
+        s = s[1:-1].strip()
+    for raw_name in candidate_names:
+        name = str(raw_name or "").strip()
+        if not name:
+            continue
+        pattern = re.compile(
+            r"^(?:[《\"'“‘]\s*" + re.escape(name) + r"\s*[》\"'”’]|" + re.escape(name) + r")\s*[：:\-—｜|]\s*",
+            re.IGNORECASE,
+        )
+        if pattern.match(s):
+            s = pattern.sub("", s, count=1)
+            break
+    return re.sub(r"[\s\W_]+", "", s.casefold(), flags=re.UNICODE)
+
+
 def build_banned_set(cfg: dict) -> set[str]:
     banned = set()
     terms = cfg.get("banned_generic_terms", {})
@@ -388,6 +407,7 @@ def _validate_vocab(args):
         domain["id"] for domain in cfg["primary_domains"]
         if args.preset == "full" or not domain.get("full_only")
     }
+    legacy_domain_map = cfg.get("legacy_domain_id_map") or {}
     axis_forbidden = cfg.get("axis_forbidden_terms", {})
     morphemes = cfg.get("official_morphemes", OFFICIAL_MORPHEMES)
     banned = build_banned_set(cfg)
@@ -439,6 +459,12 @@ def _validate_vocab(args):
         )
 
     seen_ids, seen_zh, seen_en = set(), set(), set()
+    ni_policy = cfg.get("noise_isolation_policy") or {}
+    ni_field = ni_policy.get("field_name", "noise_isolation")
+    ni_reason_field = ni_policy.get("require_reason_field", "noise_isolation_reason")
+    ni_max = int(ni_policy.get("max_isolated_tags_in_full", 2))
+    ni_marked = []
+    boilerplate_quotes = defaultdict(set)
     entry_map = {}
     hits_by_axis = defaultdict(set)
     hits_by_id = {}
@@ -481,8 +507,11 @@ def _validate_vocab(args):
             parent_domain = item.get("parent_domain")
             if parent_domain in (None, ""):
                 errors.append(f"{tid}: missing parent_domain")
-            elif not isinstance(parent_domain, str) or parent_domain not in primary_domain_ids:
-                errors.append(f"{tid}: invalid parent_domain {parent_domain!r} for {args.preset}")
+            else:
+                resolved_domain = (legacy_domain_map.get(parent_domain, parent_domain)
+                                   if isinstance(parent_domain, str) else parent_domain)
+                if not isinstance(parent_domain, str) or resolved_domain not in primary_domain_ids:
+                    errors.append(f"{tid}: invalid parent_domain {parent_domain!r} for {args.preset}")
         if axis == NARRATIVE_AXIS and zh not in cfg[NARRATIVE_AXIS]["controlled_enum"]:
             errors.append(f"{tid}: invalid narrative_motif '{zh}'")
         hit_ids = item.get("hit_app_ids", [])
@@ -503,6 +532,19 @@ def _validate_vocab(args):
             hits_by_axis[axis].update(hits)
             if axis in axes and not hits:
                 errors.append(f"{tid}: hit_app_ids must contain at least one app ID")
+            if item.get(ni_field) is True:
+                if args.preset != "full" or axis != "theme_primary":
+                    errors.append(f"{tid}: {ni_field}=true is only allowed on theme_primary in full preset")
+                if item.get("emerging") is True:
+                    errors.append(f"{tid}: {ni_field}=true cannot be combined with emerging=true")
+                if len(hits) != 1:
+                    errors.append(f"{tid}: {ni_field}=true requires exactly one hit, got {len(hits)}")
+                if args.roster and len(hits) == 1 and roster.get(next(iter(hits)), {}).get("in_report") is False:
+                    errors.append(f"{tid}: {ni_field}=true is not allowed for discovery_waist product")
+                reason_val = str(item.get(ni_reason_field) or "").strip()
+                if not reason_val:
+                    errors.append(f"{tid}: {ni_field}=true requires nonempty {ni_reason_field}")
+                ni_marked.append(tid)
             if len(hits) == 1 and item.get("emerging") is not True:
                 only = next(iter(hits))
                 waist_hit = (axis in ("theme_primary", "fusion_secondary") and bool(args.roster)
@@ -513,7 +555,21 @@ def _validate_vocab(args):
                         "腰部单命中需 emerging=true 或补第二款实证"
                     )
                 else:
-                    warn(tid, "one hit without emerging=true")
+                    is_full_pool = (
+                        args.preset == "full" and axis == "theme_primary" and bool(args.roster)
+                        and any(product.get("in_report") is False for product in roster.values())
+                    )
+                    if is_full_pool:
+                        if item.get(ni_field) is True:
+                            reason_val = str(item.get(ni_reason_field) or "").strip()
+                            warn(tid, "one hit with noise_isolation=true", reason_val)
+                        else:
+                            errors.append(
+                                f"{tid}: full 模式下非新品单命中主题材默认阻断，须归并入基准词或上位具体词"
+                                f"（榜单异质样本须标 {ni_field}=true 并填 {ni_reason_field}）"
+                            )
+                    else:
+                        warn(tid, "one hit without emerging=true")
         if item.get("emerging") is True:
             if not args.roster:
                 errors.append(f"{tid}: emerging=true requires --roster")
@@ -549,10 +605,29 @@ def _validate_vocab(args):
                 errors.append(f"{tid}: {field} must be an array")
                 continue
             for example in examples:
+                if field == "include_examples" and not isinstance(example, dict):
+                    errors.append(f"{tid}: include_examples items must be objects")
+                    continue
                 uid = example.get("unified_app_id") if isinstance(example, dict) else None
                 in_hits = uid is not None and str(uid) in hits
                 if in_hits != (field == "include_examples"):
                     errors.append(f"{tid}: {field} unified_app_id {uid!r} conflicts with hit_app_ids")
+                if field == "include_examples":
+                    source_id = str(example.get("evidence_source_id") or "").strip()
+                    quote = str(example.get("evidence_quote") or "").strip()
+                    if not source_id or not quote:
+                        errors.append(f"{tid}: include_examples requires nonempty evidence_source_id and evidence_quote")
+                    if quote:
+                        if NOTE_PLACEHOLDER_RE.search(quote):
+                            errors.append(f"{tid}: include_examples contains placeholder text")
+                        if axis == "theme_primary":
+                            normalized_quote = _normalize_boilerplate_quote(
+                                quote,
+                                [roster.get(str(uid), {}).get("app_name") or "",
+                                 str(example.get("app_name") or "")],
+                            )
+                            if normalized_quote:
+                                boilerplate_quotes[normalized_quote].add(tid)
 
         for field_name, val in (("tag_id", tid), ("label_zh", zh), ("label_en", en)):
             normalized = normalize_term(val)
@@ -570,6 +645,13 @@ def _validate_vocab(args):
         matched = [term for term in morphemes if normalize_term(term) in normalize_term(zh)]
         if matched:
             warn(tid, "official morphemes in label_zh", f"official morphemes in label_zh: {'、'.join(matched)}")
+
+    for quote, tids in boilerplate_quotes.items():
+        if len(tids) >= 3:
+            for tid in sorted(tids):
+                errors.append(f"{tid}: theme_primary include_examples repeats boilerplate quote across >=3 tags")
+    for tid in ni_marked[ni_max:]:
+        errors.append(f"{tid}: {ni_field}=true count exceeds max_isolated_tags_in_full ({ni_max})")
 
     if args.roster:
         for axis in ("theme_primary", "presentation"):
@@ -737,12 +819,20 @@ def _signoff_table(title, headers, rows, markdown=False):
             f'<thead>{row("th", headers)}</thead><tbody>{"".join(row("td", values) for values in rows)}</tbody></table></div>')
 
 
-def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings, preset):
+def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings, preset, cfg=None,
+                    valid_pres_uids=None):
     from report_view import E
+
+    cfg = cfg or {}
+    legacy_domain_map = cfg.get("legacy_domain_id_map") or {}
 
     genre_labels = {"merge": "合成", "match_3": "三消", "hybrid_puzzle": "混变益智", "simulation": "模拟经营"}
     roster_genres = {uid: product.get("primary_subgenre") for uid, product in roster.items()}
     theme_pool = set(roster_genres)
+    if valid_pres_uids is None:
+        valid_pres_uids = theme_pool
+    valid_pres_uids = {str(uid) for uid in valid_pres_uids}
+    l2_uids = theme_pool - valid_pres_uids
     present_genres = set(roster_genres.values())
     genres = [genre for genre in genre_labels if preset == "full" or genre == "merge" or genre in present_genres]
     title = "一级题材 › 二级题材 × 品类分布矩阵"
@@ -753,19 +843,32 @@ def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings,
     presentation_ids = []
     for tid, item in entries.items():
         if item["axis"] == "theme_primary":
-            theme_groups[item.get("parent_domain")].append(tid)
+            domain_id = item.get("parent_domain")
+            if isinstance(domain_id, str):
+                domain_id = legacy_domain_map.get(domain_id, domain_id)
+            theme_groups[domain_id].append(tid)
         elif item["axis"] == "presentation":
             presentation_ids.append(tid)
+    frozen_pres_ids = [str(item.get("tag_id"))
+                       for item in (cfg.get("presentation_policy") or {}).get("frozen_vocab") or []]
+    ordered_pres_ids = [tid for tid in frozen_pres_ids
+                        if tid in entries and entries[tid].get("axis") == "presentation"]
+    ordered_pres_ids += [tid for tid in presentation_ids if tid not in ordered_pres_ids]
 
     domain_groups = [(domain_label, theme_groups.pop(domain_id, [])) for domain_id, domain_label in domains.items()]
     if theme_groups:
         domain_groups.append(("未归组主题材", [tid for theme_ids in theme_groups.values() for tid in theme_ids]))
 
-    html_rows, md_rows, pairs = [], [], []
+    cross_title = "一级题材 › 二级题材 × 画风组合预标矩阵"
+    cross_headers = ("二级题材（tag_id）", *(entries[ptid]["label_zh"] for ptid in ordered_pres_ids),
+                     *(["零实机图（L2）"] if l2_uids else []), "合计（报告 / 发现池）")
+    html_rows, md_rows, cross_html_rows, cross_md_rows = [], [], [], []
     for domain_label, theme_ids in domain_groups:
         if not theme_ids:
             continue
         html_rows.append(f'<tr class="group-divider"><td colspan="{len(headers)}">{E(domain_label)}</td></tr>')
+        cross_html_rows.append(
+            f'<tr class="group-divider"><td colspan="{len(cross_headers)}">{E(domain_label)}</td></tr>')
         for tid in sorted(theme_ids, key=lambda tid: (-len(hits_by_id.get(tid, set()) & report_uids),
                                                       -len(hits_by_id.get(tid, set()) & theme_pool), tid)):
             item = entries[tid]
@@ -799,25 +902,56 @@ def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings,
             html_rows.append(f'<tr><th scope="row">{E(label)} <small>（{E(tid)}）</small></th>{"".join(cells)}'
                              f'<td>{total}</td><td>{status_html}</td></tr>')
             md_rows.append((f"{theme_label}（{tid}）", *md_cells, total, "、".join(text for _, text in statuses) or "常规"))
-            for pres_tid in presentation_ids:
-                pair_hits = pool_hits & hits_by_id.get(pres_tid, set())
-                if pair_hits:
-                    pairs.append((theme_label, entries[pres_tid]["label_zh"], len(pair_hits), len(pair_hits & report_uids)))
+            cross_cells, cross_md_cells = [], []
+            for pres_tid in ordered_pres_ids:
+                pair_pool = pool_hits & hits_by_id.get(pres_tid, set()) & valid_pres_uids
+                pair_report = pair_pool & report_uids
+                if not pair_pool:
+                    cross_cells.append('<td class="heat-absent">—</td>')
+                    cross_md_cells.append("—")
+                    continue
+                heat = heat_classes[min(len(pair_report), 4)]
+                count_text = f"{len(pair_report)} 款"
+                count_html = f"<strong>{count_text}</strong>" if pair_report else count_text
+                if len(pair_pool) > len(pair_report):
+                    pool_note = f"（池 {len(pair_pool)}）"
+                    count_html += f" <small>{pool_note}</small>"
+                    count_text += f" {pool_note}"
+                cross_cells.append(f'<td class="{heat}">{count_html}</td>')
+                cross_md_cells.append(count_text)
+            if l2_uids:
+                l2_pool = pool_hits & l2_uids
+                l2_rep = l2_pool & report_uids
+                if not l2_pool:
+                    cross_cells.append('<td class="heat-absent">—</td>')
+                    cross_md_cells.append("—")
+                else:
+                    count_text = f"{len(l2_rep)} 款"
+                    count_html = f"<strong>{count_text}</strong>" if l2_rep else count_text
+                    if len(l2_pool) > len(l2_rep):
+                        pool_note = f"（池 {len(l2_pool)}）"
+                        count_html += f" <small>{pool_note}</small>"
+                        count_text += f" {pool_note}"
+                    cross_cells.append(f'<td class="heat-missing">{count_html}</td>')
+                    cross_md_cells.append(count_text)
+            cross_html_rows.append(f'<tr><th scope="row">{E(label)} <small>（{E(tid)}）</small></th>'
+                                   f'{"".join(cross_cells)}<td>{total}</td></tr>')
+            cross_md_rows.append((f"{theme_label}（{tid}）", *cross_md_cells, total))
 
     head = "".join(f'<th scope="col">{E(header)}</th>' for header in headers)
     matrix = (f'<div class="table-wrap"><table class="data-table matrix-table"><caption>{title}</caption>'
               f'<thead><tr>{head}</tr></thead><tbody>{"".join(html_rows)}</tbody></table></div>')
-    pairs.sort(key=lambda row: (-row[2], row[0], row[1]))
-    cross_title = "预标组合前 20 组"
-    cross_headers = ("一级 › 二级题材", "呈现词", "发现池款数", "报告名单款数")
-    top_pairs = pairs[:20]
-    cross = _signoff_table(cross_title, cross_headers, top_pairs)
+    cross_head = "".join(f'<th scope="col">{E(header)}</th>' for header in cross_headers)
+    cross = (f'<div class="table-wrap"><table class="data-table matrix-table"><caption>{cross_title}</caption>'
+             f'<thead><tr>{cross_head}</tr></thead><tbody>{"".join(cross_html_rows)}</tbody></table></div>')
     html = ('<section class="dash-section signoff-matrix-section" id="signoff-matrix">'
             '<h2>题材与呈现分布矩阵（中间节点审阅视图）</h2>' + matrix
-            + '<p class="muted">按名单主品类（primary_subgenre）归列计数，与看板第 2 区矩阵同口径。</p>'
-            + '<details class="info-fold" open><summary>查看「主题材 × 呈现」预标交叉表</summary>' + cross + '</details></section>')
+            + '<p class="muted">按名单主品类（primary_subgenre）归列计数，与看板第 2 区矩阵同口径；'
+              '中间节点展示词表告警与腰部观察状态，五档市场供给状态在签字后由 Stage 3 核算。</p>'
+            + '<details class="info-fold" open><summary>查看「主题材 × 呈现」预标交叉矩阵</summary>' + cross
+            + '</details></section>')
     markdown = _signoff_table(title, headers, md_rows, markdown=True)
-    markdown += _signoff_table(cross_title, cross_headers, top_pairs, markdown=True)
+    markdown += _signoff_table(cross_title, cross_headers, cross_md_rows, markdown=True)
     return html, markdown
 
 
@@ -882,6 +1016,7 @@ def cmd_render_signoff(args) -> int:
     changed_ids = {uid for _, tid, _ in diff for uid in hits_by_id.get(tid, ())}
     axes = {"theme_primary": "主题材", "presentation": "呈现", "fusion_secondary": "融合"}
     domains = {domain["id"]: domain["label_zh"] for domain in cfg["primary_domains"]}
+    legacy_domain_map = cfg.get("legacy_domain_id_map") or {}
     axis_tables, matches = [], defaultdict(dict)
     concentration = {"groups": [], "products": []}
     for axis, label in axes.items():
@@ -890,7 +1025,13 @@ def cmd_render_signoff(args) -> int:
             if item["axis"] != axis:
                 continue
             hits = hits_by_id[tid] & hits_by_axis[axis]
-            primary = domains.get(item.get("parent_domain"), "") if axis == "theme_primary" else ""
+            if axis == "theme_primary":
+                domain_id = item.get("parent_domain")
+                if isinstance(domain_id, str):
+                    domain_id = legacy_domain_map.get(domain_id, domain_id)
+                primary = domains.get(domain_id, "")
+            else:
+                primary = ""
             share = f"{len(hits) / denominator:.1%}" if denominator else "—"
             in_report_hits = len(hits & report_uids)
             report_share = f"{in_report_hits / report_denom:.1%}" if report_denom else "—"
@@ -907,9 +1048,11 @@ def cmd_render_signoff(args) -> int:
                              "报告名单命中", "报告名单占比", "纳入例", "排除例", "emerging"), rows))
 
     dispositions = {"exceeds recommended": "保留当前短词或缩短词名", "one hit without emerging=true": "核对实证后决定保留或归入近义标签",
+                    "one hit with noise_isolation=true": "核对榜单异质样本隔离理由后决定是否保留",
                     "official morphemes in label_zh": "核对词名是否需要改为具体对象", "small_denominator": "记录小分母，扩样后复核"}
     warnings = result["warnings_structured"]
-    matrix_html, matrix_md = _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings, args.preset)
+    matrix_html, matrix_md = _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings,
+                                             args.preset, cfg, valid_pres_uids=hits_by_axis["presentation"])
     warning_table = ("告警", ("词条、告警原文与处置",), [
         (f"{w['tag_id']}｜{w['message']}\n处置  {dispositions.get(w['warning_type'], '复核两层集中度说明，裁定保留或拆分标签')}",)
         for w in warnings
@@ -1590,6 +1733,52 @@ def _check_final_emerging(entries, hits_by_id, preset, roster_path, policy):
             raise ValueError(f"{tid}: emerging hit {uid} must be within new_release_window")
 
 
+def _check_final_noise_and_singletons(entries, hits_by_id, preset, roster_path, cfg, *, fallback_roster=None):
+    ni_policy = cfg.get("noise_isolation_policy") or {}
+    ni_field = ni_policy.get("field_name", "noise_isolation")
+    ni_reason_field = ni_policy.get("require_reason_field", "noise_isolation_reason")
+    ni_max = int(ni_policy.get("max_isolated_tags_in_full", 2))
+    if roster_path:
+        roster_doc = read(Path(roster_path).resolve())
+        roster = {str(row["unified_app_id"]): row for row in _extract_product_list(roster_doc)}
+    else:
+        roster = fallback_roster or {}
+
+    ni_marked = []
+    for entry in entries:
+        if entry.get(ni_field) is not True:
+            continue
+        tid = entry["tag_id"]
+        hits = hits_by_id.get(tid, set())
+        if preset != "full":
+            raise ValueError(f"{tid}: {ni_field}=true is only allowed in full preset")
+        if entry.get("axis") != "theme_primary":
+            raise ValueError(f"{tid}: {ni_field}=true is only allowed on theme_primary")
+        if entry.get("emerging") is True:
+            raise ValueError(f"{tid}: {ni_field}=true cannot be combined with emerging=true")
+        if not str(entry.get(ni_reason_field) or "").strip():
+            raise ValueError(f"{tid}: {ni_field}=true requires nonempty {ni_reason_field}")
+        if len(hits) != 1:
+            raise ValueError(f"{tid}: {ni_field}=true requires exactly one final hit, got {len(hits)}")
+        uid = next(iter(hits))
+        if roster and roster.get(uid, {}).get("in_report") is False:
+            raise ValueError(f"{tid}: {ni_field}=true is not allowed for discovery_waist product")
+        ni_marked.append(tid)
+    if len(ni_marked) > ni_max:
+        raise ValueError(f"{ni_field}=true count exceeds max_isolated_tags_in_full ({ni_max})")
+
+    if preset == "full" and roster and any(row.get("in_report") is False for row in roster.values()):
+        for entry in entries:
+            if entry.get("axis") != "theme_primary" or entry.get("emerging") is True or entry.get(ni_field) is True:
+                continue
+            hits = hits_by_id.get(entry["tag_id"], set())
+            if len(hits) == 1:
+                raise ValueError(
+                    f"{entry['tag_id']}: full 模式下非新品单命中主题材默认阻断，须归并入基准词或上位具体词"
+                    f"（榜单异质样本须标 {ni_field}=true 并填 {ni_reason_field}）"
+                )
+
+
 def cmd_finalize(args) -> int:
     cfg = load_blacklist_cfg()
     vocab_raw = read(Path(args.vocab).resolve())
@@ -1610,11 +1799,18 @@ def cmd_finalize(args) -> int:
         raise ValueError("cannot finalize tagged_corpus before blind QC passes its thresholds")
 
     sources = None
+    fallback_roster = None
     if args.bundle:
         bundle = read(Path(args.bundle).resolve())
         sources = bundle.get("sources") if isinstance(bundle, dict) else None
         if not isinstance(sources, dict):
             raise ValueError("tagging input bundle must contain a sources object")
+        if not args.roster:
+            fallback_roster = {
+                str(p["unified_app_id"]): p
+                for p in (bundle.get("products") or [])
+                if isinstance(p, dict) and p.get("unified_app_id")
+            }
 
     adjudications = {}
     adj_metadata = {}
@@ -1727,6 +1923,9 @@ def cmd_finalize(args) -> int:
     if len(unresolved_low) > max_unresolved_low:
         raise ValueError(f"unresolved low_confidence products remain ({len(unresolved_low)}): {unresolved_low}")
     _check_final_emerging(vocab_entries, hits_by_id, preset, args.roster, cfg["emerging_policy"])
+    _check_final_noise_and_singletons(
+        vocab_entries, hits_by_id, preset, args.roster, cfg, fallback_roster=fallback_roster,
+    )
 
     vocab_metadata = vocab_raw if isinstance(vocab_raw, dict) else {}
     vocab_approval = {

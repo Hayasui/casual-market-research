@@ -38,7 +38,7 @@
 | 1.3 | ST `get-top-apps` 新品初筛（近 3 个完整月收入榜、下载榜各取前 20，叠加滚动新品窗的 `Release Date (WW)` 月枚举、`6014` 与 `custom_fields_include_unified_apps: false`）。第三方 `competitor_new_app_rankings` 只补发现线索，第三方榜和数值不进排序池 | **批量**（每品类 3 次） | 3 | 12 | `research/raw/st_new_*.json`、`yl_new_*.json` |
 | 1.4 | 仅对报告名单（`in_report: true`）与待核 ST 新品候选按统一 ID 去重，批量拉 6 个完整月的 ST 收入、下载序列。仅发现池腰部（`discovery_waist`，`in_report: false`）跳过 6 个月月序列。纯第三方线索留审计。每品类只为近 3 个完整月 ST 新品收入榜前 12 款查全球日序列 | **批量**（单次 ≤100 款） | 2–3 | 2–4 | `research/raw/st_perf_*.json`、`research/raw/st_daily_perf_*.json` |
 | 1.5 | 全量发现池富化：① ST `get-app-reviews-text`（每款 1 页 30 条）、② `app_info`、③ `app_detail_desc`（含最多 5 张核心商店截图）、④ 每品类批量 `competitor_category_rankings` + `material_appgrowing`。图标仅下载报告名单，腰部跳过 | ①②③ **逐个**，④ **批量** | **约 45 次逐个调用**（主会话直跑） | **覆盖 120 款，每品类拆 2 个 `remote` 子代理（共 8 个分片），每片最多 15 款、45 次逐个富化调用，单子代理硬上限 50 次** | `research/raw/st_rev_*.json`、`yl_app_*.json`、`yl_materials_*.json` |
-| 1.6 | 本地跑 `data_pipeline.py build` → `research_tools.py market` → `research_tools.py chart` | 本地纯标准库脚本 | 3–5 条命令 | 7–10 条命令 | `research/data/*`、`research/charts/*`、`research/media/*` |
+| 1.6 | 本地跑 `data_pipeline.py build` → `research_tools.py market` → `data_pipeline.py add-lifetime-downloads` → `research_tools.py chart` | 本地纯标准库脚本 | 3–5 条命令 | 7–10 条命令 | `research/data/*`、`research/charts/*`、`research/media/*` |
 
 ---
 
@@ -85,7 +85,7 @@
 
 ### 3.4 批量 6 个月序列与四品类分轮富化上限（Step 1.4 – 1.5）
 1. **批量拉序列（Step 1.4）**。仅对报告名单（`in_report: true`）中的 Top10、下载增补、白名单特例及待核 ST 新品候选，按 `unified_app_id` 全局去重，分批（每批 ≤100 个）调用 `sensortower-get-app-performance-metrics` 拉取 6 个完整自然月的收入与下载，再按 3.3 定选新品并冻结报告名单。仅发现池腰部（`discovery_waist`，`in_report: false`）跳过月序列，纯第三方线索只留审计。`frozen_roster_6m_revenue_usd` 仅计报告名单内产品的 6 个月净收入，用于报告名单内的 Tag 占比。合成 CR10 的分母为同期合成全大盘净收入。
-   - 报告名单产品完成 6 个月月序列和发行日期核对后，按 `data_pipeline.py build` 输出的 `lifetime_download_batches` 另拉累计下载序列，将原始回件存到各批的 `raw_file`，在 `research_tools.py market` 核算后、出图前运行 `data_pipeline.py add-lifetime-downloads --out-dir <报告目录>`，累计读数只落 `lifetime_totals`，不进 6 个月窗口和 `market_input.json`，不参与 CR10 与排行图。批次缺失默认阻断累计写入，确需放行时加 `--allow-missing-batches`，并将输出中的 `missing_raw_files` 清单留档。
+   - 报告名单产品完成 6 个月月序列和发行日期核对后，按 `data_pipeline.py build` 输出的 `lifetime_download_batches` 逐批拉齐全部报告名单产品的累计下载月序列，原始回件存到各批 `raw_file`；在 `research_tools.py market` 核算后、出图前运行 `python -B <Skill目录>/scripts/data_pipeline.py add-lifetime-downloads --out-dir <报告目录>`。累计读数只落 `lifetime_totals`，不进 6 个月窗口和 `market_input.json`，不参与 CR10 与排行图。任一批次 `raw_file` 缺失均直接阻断（返回退出码 2），严禁只跑首批次而将剩余批次挂缺口跳过；单款产品在已拉回件内确无正值月份时由脚本自动跳过该单品并记录 `skipped_no_positive_month`。
 2. **单品富化（Step 1.5）**。为 `full` 模式下全量 120 款发现池采集 ST 评论、商店元数据与最多 5 张核心商店截图，并按品类批量取买量辅证。`pilot` 的富化范围为合成报告名单。
    - **ST 评论**：调 `get-app-reviews-text` 查近 60–90 天美区 iOS 英文评论（`limit=30`）；无美区 iOS 时改查 Android `languages: ["en"]`。
    - **商店元数据与截图**：按 ST `sub_apps` 构造 `app_key` 调 `app_info`（必验 `APP_ID != null`，同时识别 `publisher_area` 是否纯中国大陆发行以置 `cn_ios_only` 标记）与 `app_detail_desc`（取英文完整描述与最多 5 张 `screenshot_urls`）。凡入围产品的 ST 回执缺 `publisher_name`，均用第三方元数据 `app_info` 回填 `publisher_name`。在审计中记录回填来源，ST 数值沿用原回执。
@@ -100,7 +100,7 @@
 ## 四、Step 1.6：管道构建、核算与出图命令
 
 1. 主会话核对 `<报告目录>/research/raw/` 齐全（有 `truncated: true` 的第三方响应先跑 `data_pipeline.py fetch-oss`），生成原始文件索引 `<报告目录>/research/data/stage1_manifest.json`。
-2. 依次运行三条命令（全部退出码须为 `0`）：
+2. 先运行 `build` 生成 `product_roster.json` 与 `run_state.json`（含 `lifetime_download_batches`），按 `lifetime_download_batches` 逐批拉齐全部累计下载原始回件落盘后，再依次运行 `market`、`add-lifetime-downloads` 与 `chart`（全部退出码须为 `0`）：
    ```text
    python -B <Skill目录>/scripts/data_pipeline.py build \
      --out-dir <报告目录> \
@@ -109,6 +109,9 @@
    python -B <Skill目录>/scripts/research_tools.py market \
      --input <报告目录>/research/data/market_input.json \
      --output <报告目录>/research/data/market_result.json
+
+   python -B <Skill目录>/scripts/data_pipeline.py add-lifetime-downloads \
+     --out-dir <报告目录>
 
    python -B <Skill目录>/scripts/research_tools.py chart \
      --input <报告目录>/research/charts/macro_dual_axis_spec.json \
@@ -125,7 +128,7 @@
 
 ## 五、Stage 1 出口与阶段衔接
 
-- **阶段收口落盘**。确认 `market_result.json` 0 缺月、0 冲突、`tagging_input_bundle.json` 与图片全部落盘后，执行阶段收口命令（校验 Stage 1 产物并同步落盘 `research/run_state.json`、`research/handoff_resume.md`、`research/data/packet_manifest.json` 三件套，状态更新为 `stage1_done`）：
+- **阶段收口落盘**。确认 `market_result.json` 0 缺月、0 冲突、`tagging_input_bundle.json` 与图片全部落盘后，执行阶段收口命令（校验 Stage 1 产物并同步落盘 `research/run_state.json`、`research/handoff_resume.md`、`research/data/packet_manifest.json` 三件套，状态更新为 `stage1_done`）。收口会核验报告名单产品的累计下载批次完整度与 `market_result.json` 中的 `lifetime_totals`，缺批未跑时硬拦阻断收尾：
   ```text
   python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage1_done
   ```

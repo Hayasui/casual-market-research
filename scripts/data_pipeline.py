@@ -683,12 +683,17 @@ def cmd_add_lifetime_downloads(args) -> int:
     end_date = roster["window"]["end"]
     report_products = {p["unified_app_id"]: p for p in roster["products"] if p["in_report"]}
     batches = _lifetime_download_batches(report_products, end_date)
-    missing_raw_files = [batch["raw_file"] for batch in batches if not (out_dir / batch["raw_file"]).is_file()]
-    if len(missing_raw_files) == len(batches) and "lifetime_totals" not in result:
-        print(json.dumps({"skipped": True, "reason": "no_lifetime_raw"}))
+    if not batches:
+        sources = {sid: source for sid, source in (result.get("sources") or {}).items()
+                   if not sid.startswith("st_lifetime_dl_")}
+        result.update(sources=sources, lifetime_totals=[])
+        write(result_path, result)
+        print(json.dumps({"lifetime_totals": 0, "skipped_no_positive_month": 0, "batches": 0},
+                         ensure_ascii=False))
         return 0
-    if missing_raw_files and not args.allow_missing_batches:
-        print(json.dumps({"missing_raw_files": missing_raw_files}, ensure_ascii=False))
+    missing_raw_files = [batch["raw_file"] for batch in batches if not (out_dir / batch["raw_file"]).is_file()]
+    if missing_raw_files:
+        print(json.dumps({"status": "failed", "missing_raw_files": missing_raw_files}, ensure_ascii=False))
         return 2
 
     sources = {sid: source for sid, source in result["sources"].items() if not sid.startswith("st_lifetime_dl_")}
@@ -696,8 +701,6 @@ def cmd_add_lifetime_downloads(args) -> int:
     skipped_no_positive_month = 0
     for batch in batches:
         raw_file, params = batch["raw_file"], batch["params"]
-        if raw_file in missing_raw_files:
-            continue
         path, raw = _load_checked_raw(out_dir, raw_file, unwrap=False)
         payload = unwrap_mcp_payload(raw)
         for response in ((raw,) if payload is raw else (raw, payload)):
@@ -712,6 +715,25 @@ def cmd_add_lifetime_downloads(args) -> int:
                 for field in ("metric", "os", "regions", "date_granularity"):
                     if echo.get(field) != params[field]:
                         raise ValueError(f"{raw_file}: {key}.{field}={echo.get(field)!r}, expected {params[field]!r}")
+                for date_field in ("start_date", "end_date"):
+                    val = echo.get(date_field)
+                    if val is not None and not (isinstance(val, str) and re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", val[:7])):
+                        raise ValueError(f"{raw_file}: {key}.{date_field}={val!r}, expected a YYYY-MM month prefix")
+                if echo.get("start_date") is not None and echo["start_date"][:7] > params["start_date"][:7]:
+                    raise ValueError(
+                        f"{raw_file}: {key}.start_date={echo['start_date']!r} does not cover expected {params['start_date']!r}"
+                    )
+                if echo.get("end_date") is not None and echo["end_date"][:7] < params["end_date"][:7]:
+                    raise ValueError(
+                        f"{raw_file}: {key}.end_date={echo['end_date']!r} does not cover expected {params['end_date']!r}"
+                    )
+                if isinstance(echo.get("unified_app_ids"), list):
+                    echo_ids = {str(value).strip() for value in echo["unified_app_ids"]}
+                    missing_ids = sorted(set(params["unified_app_ids"]) - echo_ids)
+                    if missing_ids:
+                        raise ValueError(
+                            f"{raw_file}: {key}.unified_app_ids does not cover planned batch IDs {missing_ids}"
+                        )
         rows = payload.get("data") if isinstance(payload, dict) else payload
         if not isinstance(rows, list):
             raise ValueError(f"{raw_file} must contain a list of monthly download observations")
@@ -2119,6 +2141,42 @@ def _validate_stage_artifacts(
             required_paths += ("research/data/film_refs.json",)
 
     loaded_map = {rel: _check_artifact(out_dir / rel, rel) for rel in required_paths}
+    if stage == "stage1_done":
+        roster_obj = loaded_map.get("research/data/product_roster.json")
+        market_obj = loaded_map.get("research/data/market_result.json")
+        if (isinstance(roster_obj, dict) and isinstance(roster_obj.get("products"), list)
+                and roster_obj["products"]):
+            report_products = {p["unified_app_id"]: p for p in roster_obj["products"]
+                               if isinstance(p, dict) and p.get("in_report")}
+            end_date = (roster_obj.get("window") or {}).get("end")
+            if report_products:
+                if not end_date:
+                    raise ValueError("stage1_done: product_roster.json 缺少有效的 window.end")
+                batches = _lifetime_download_batches(report_products, end_date)
+                if not (isinstance(market_obj, dict) and isinstance(market_obj.get("lifetime_totals"), list)):
+                    raise ValueError(
+                        "stage1_done 要求先运行 add-lifetime-downloads 写入 market_result.json 的 lifetime_totals"
+                    )
+                if batches:
+                    missing_raw = []
+                    for batch in batches:
+                        path = out_dir / batch["raw_file"]
+                        if not path.is_file() or path.stat().st_size <= 0:
+                            missing_raw.append(batch["raw_file"])
+                    if missing_raw:
+                        raise ValueError(f"stage1_done 缺少累计下载批次原始回件: {', '.join(missing_raw)}")
+                    market_sources = market_obj.get("sources")
+                    if not isinstance(market_sources, dict):
+                        raise ValueError(
+                            "stage1_done: market_result.json 缺少累计下载批次来源记录，请重跑 add-lifetime-downloads"
+                        )
+                    missing_sids = [Path(batch["raw_file"]).stem for batch in batches
+                                    if Path(batch["raw_file"]).stem not in market_sources]
+                    if missing_sids:
+                        raise ValueError(
+                            f"stage1_done: market_result.json 缺少累计下载批次来源记录 {missing_sids}，"
+                            "请重跑 add-lifetime-downloads"
+                        )
     if stage == "stage2_draft_ready":
         _validate_draft_signoff(out_dir, loaded_map["research/data/tag_vocab_draft.json"])
 
@@ -2434,7 +2492,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_lifetime = sub.add_parser("add-lifetime-downloads", help="Add Stage 1 lifetime download totals to market_result.json")
     p_lifetime.add_argument("--out-dir", required=True, help="Report directory containing the roster and market result")
-    p_lifetime.add_argument("--allow-missing-batches", action="store_true", help="Proceed when planned raw batches are missing")
     p_lifetime.add_argument("--retrieved-at", help="Collection date or datetime in ISO format")
     p_lifetime.set_defaults(func=cmd_add_lifetime_downloads)
 

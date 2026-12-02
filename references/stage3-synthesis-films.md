@@ -39,7 +39,7 @@
 | 对象 | 取数与显示 |
 |---|---|
 | 矩阵行 | 以受控词表的 `tag_id` 匹配，公开显示中文标签 |
-| 主题材组 | 显示**一级题材**分组标题（取自 `primary_domains` 共 10 个一级题材，含新增「动物」`animals`），命中与读数仍落在**二级题材**行 |
+| 主题材组 | 显示**一级题材**分组标题（取自 `primary_domains` 共 11 个一级题材，含「动物」`animals`、「悬疑探案」`mystery_crime` 与「工业交通」`industry_transport` 等），命中与读数仍落在**二级题材**行 |
 | 品类归属 | 按报告名单（`in_report: true`）的 `subgenre_id` 对到该行的品类格，排除 `discovery_waist` |
 | 产品款数 | 只计报告名单（`in_report: true`）内的命中产品，同一标签、同一品类内按 `unified_app_id` 计一次 |
 | 收入读数 | 从 `market_result.json` 绑定该格命中且在报告名单内（`in_report: true`）的产品的 6 个月 ST 净收入 |

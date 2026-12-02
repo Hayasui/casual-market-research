@@ -1,24 +1,308 @@
 {
   "schema_version": "1.0.0",
-  "updated_date": "2026-11-26",
+  "updated_date": "2026-12-02",
   "primary_domains": [
     {"id": "food_dining", "label_zh": "美食餐饮"},
-    {"id": "home_renovation", "label_zh": "居家改造"},
-    {"id": "hotel_business", "label_zh": "酒店商业"},
+    {"id": "home_renovation", "label_zh": "装修改造"},
+    {"id": "hotel_business", "label_zh": "商业经营"},
     {"id": "farm_countryside", "label_zh": "农牧乡村"},
-    {"id": "fashion_styling", "label_zh": "时尚造型"},
-    {"id": "town_community", "label_zh": "城镇社区"},
-    {"id": "fantasy_realm", "label_zh": "奇幻异界", "full_only": true},
-    {"id": "craft_workshop", "label_zh": "器物工坊", "full_only": true},
-    {"id": "care_medical", "label_zh": "医养照护", "full_only": true},
-    {"id": "animals", "label_zh": "动物"}
+    {"id": "fashion_styling", "label_zh": "时尚文娱"},
+    {"id": "town_community", "label_zh": "城镇文旅"},
+    {"id": "mystery_crime", "label_zh": "悬疑探案"},
+    {"id": "fantasy_realm", "label_zh": "奇幻冒险", "full_only": true},
+    {"id": "animals", "label_zh": "动物"},
+    {"id": "industry_transport", "label_zh": "工业交通", "full_only": true},
+    {"id": "craft_workshop", "label_zh": "器物工坊", "full_only": true}
   ],
+  "legacy_domain_id_map": {"care_medical": "hotel_business"},
+  "seed_theme_catalog": [
+    {
+      "tag_id": "restaurant_operations",
+      "parent_domain": "food_dining",
+      "label_zh": "餐饮门店经营",
+      "label_en": "Restaurant Operations",
+      "naming_track": "venue_loop",
+      "definition": "以餐厅、快餐店、咖啡馆、茶楼、烘焙甜品店或美食街的点单出餐、菜谱解锁与门店翻新为核心循环。"
+    },
+    {
+      "tag_id": "candy_board_match",
+      "parent_domain": "food_dining",
+      "label_zh": "糖果甜点的棋盘消除",
+      "label_en": "Candy Board Match",
+      "naming_track": "object_operation",
+      "definition": "无门店点单经营循环，以糖果、汽水与甜点为核心棋盘对象，通过交换消除与连锁清盘推进关卡。"
+    },
+    {
+      "tag_id": "mansion_renovation",
+      "parent_domain": "home_renovation",
+      "label_zh": "宅邸庄园翻修",
+      "label_en": "Mansion Renovation",
+      "naming_track": "venue_loop",
+      "definition": "以老宅、公寓或庄园室内空间的清理、结构修缮与家具陈设恢复为核心循环。"
+    },
+    {
+      "tag_id": "garden_restoration",
+      "parent_domain": "home_renovation",
+      "label_zh": "庭院花园修复",
+      "label_en": "Garden Restoration",
+      "naming_track": "venue_loop",
+      "definition": "以私家花园、庄园庭院与景观绿地的杂草清理、花木栽种与庭院景致恢复为核心循环。"
+    },
+    {
+      "tag_id": "hotel_resort",
+      "parent_domain": "hotel_business",
+      "label_zh": "酒店度假村经营",
+      "label_en": "Hotel Resort",
+      "naming_track": "venue_loop",
+      "definition": "以酒店、旅馆或度假村的客房翻新、住客接待与配套设施升级为核心循环。"
+    },
+    {
+      "tag_id": "retail_store",
+      "parent_domain": "hotel_business",
+      "label_zh": "商超百货经营",
+      "label_en": "Retail Store",
+      "naming_track": "venue_loop",
+      "definition": "以超市、百货商场、便利店或街区商铺的进货补货、收银结算与店铺扩张为核心循环。"
+    },
+    {
+      "tag_id": "farm_ranch",
+      "parent_domain": "farm_countryside",
+      "label_zh": "田园农场经营",
+      "label_en": "Farming and Ranching",
+      "naming_track": "venue_loop",
+      "definition": "以农田耕作、作物收获、畜牧养殖与农庄产线扩建（含田园作物关卡守护）为核心循环。"
+    },
+    {
+      "tag_id": "florist_shop",
+      "parent_domain": "farm_countryside",
+      "label_zh": "花艺花坊经营",
+      "label_en": "Florist Shop",
+      "naming_track": "venue_loop",
+      "definition": "以鲜花种植培育、花束插花创作与花店订单交付为核心经营循环。"
+    },
+    {
+      "tag_id": "makeover_styling",
+      "parent_domain": "fashion_styling",
+      "label_zh": "人物形象妆造",
+      "label_en": "Makeover Styling",
+      "naming_track": "venue_loop",
+      "definition": "以人物妆容、发型、服饰穿搭与素人形象改造为核心可玩目标。"
+    },
+    {
+      "tag_id": "showbiz_studio",
+      "parent_domain": "fashion_styling",
+      "label_zh": "影视片场演艺",
+      "label_en": "Showbiz Studio",
+      "naming_track": "venue_loop",
+      "definition": "以好莱坞星途、剧组片场搭建、电影拍摄与演艺成名为核心推进场景。"
+    },
+    {
+      "tag_id": "career_life",
+      "parent_domain": "fashion_styling",
+      "label_zh": "都市职业人生",
+      "label_en": "Urban Career Life",
+      "naming_track": "venue_loop",
+      "definition": "以现代都市职业成长、主播创作涨粉与人生阶段抉择为核心循环。"
+    },
+    {
+      "tag_id": "kids_music_coloring",
+      "parent_domain": "fashion_styling",
+      "label_zh": "早教乐器与画板的互动启蒙",
+      "label_en": "Kids Music and Coloring",
+      "naming_track": "object_operation",
+      "definition": "以儿童乐器弹奏、儿歌律动与涂色画板的点触互动为核心内容（榜单异质隔离位）。",
+      "noise_isolation": true,
+      "noise_isolation_reason": "模拟经营下载增补混入的儿童乐器与涂色早教合集，无商业经营循环，单独隔离以免污染文娱经营词条。"
+    },
+    {
+      "tag_id": "town_construction",
+      "parent_domain": "town_community",
+      "label_zh": "城镇社区建设",
+      "label_en": "Town Construction",
+      "naming_track": "venue_loop",
+      "definition": "以现代小镇、海岛村落或都市街区的地块解锁、市政布局与多业态建筑营建为核心循环。"
+    },
+    {
+      "tag_id": "royal_castle",
+      "parent_domain": "town_community",
+      "label_zh": "王室城堡营造",
+      "label_en": "Royal Castle",
+      "naming_track": "venue_loop",
+      "definition": "以王室宫廷、国王城堡与皇家领地的修缮扩建为核心循环，不含精灵龙族魔法设定。"
+    },
+    {
+      "tag_id": "world_landmark",
+      "parent_domain": "town_community",
+      "label_zh": "环球地标修复",
+      "label_en": "World Landmark Restoration",
+      "naming_track": "venue_loop",
+      "definition": "以世界著名城市名胜与历史地标的旅行采风收集和地标建筑修复为核心循环。"
+    },
+    {
+      "tag_id": "theme_park",
+      "parent_domain": "town_community",
+      "label_zh": "主题乐园营建",
+      "label_en": "Theme Park",
+      "naming_track": "venue_loop",
+      "definition": "以主题游乐园园区建造、游乐设施布置与乐园角色巡游收集为核心循环。"
+    },
+    {
+      "tag_id": "crime_heist_escape",
+      "parent_domain": "mystery_crime",
+      "label_zh": "罪案现场的搜证突围",
+      "label_en": "Crime Scene Search and Escape",
+      "naming_track": "object_operation",
+      "definition": "以凶案现场线索、密室监牢机关或珍宝展厅为核心对象，通过搜证推理、潜入夺宝或合成工具突围推进。"
+    },
+    {
+      "tag_id": "paranormal_investigation",
+      "parent_domain": "mystery_crime",
+      "label_zh": "灵异奇事的追索调查",
+      "label_en": "Paranormal Investigation",
+      "naming_track": "object_operation",
+      "definition": "以超自然未知坠落物、风水古墓遗物或灵异事件现场为核心对象，通过线索追索与事件调查还原真相。"
+    },
+    {
+      "tag_id": "magic_realm",
+      "parent_domain": "fantasy_realm",
+      "label_zh": "魔法秘境修复",
+      "label_en": "Magic Realm",
+      "naming_track": "venue_loop",
+      "definition": "以魔法世界、童话仙境、巫师学园或精灵国度的迷雾驱散与奇幻空间重建为核心循环。"
+    },
+    {
+      "tag_id": "fortress_squad_battle",
+      "parent_domain": "fantasy_realm",
+      "label_zh": "防线与小队的怪物讨伐",
+      "label_en": "Fortress Squad Battle",
+      "naming_track": "object_operation",
+      "definition": "以防御孤塔工事或武装英雄小队为核心主体，通过火力升级、阵地驻防与怪物波次讨伐推进关卡。"
+    },
+    {
+      "tag_id": "pet_habitat_care",
+      "parent_domain": "animals",
+      "label_zh": "动物家园的陪伴照护",
+      "label_en": "Pet Habitat Care",
+      "naming_track": "venue_loop",
+      "definition": "以猫咪、犬类等动物居民的收容陪伴、委托互动与栖息岛屿恢复为核心循环。"
+    },
+    {
+      "tag_id": "aquarium_scaping",
+      "parent_domain": "animals",
+      "label_zh": "水族箱的收集造景",
+      "label_en": "Aquarium Scaping",
+      "naming_track": "object_operation",
+      "definition": "以观赏鱼群与水下装饰物为核心对象，通过鱼类归集、喂养互动与水族箱布景完成收集。"
+    },
+    {
+      "tag_id": "pet_board_clear",
+      "parent_domain": "animals",
+      "label_zh": "萌宠棋子的消除闯关",
+      "label_en": "Pet Board Clear",
+      "naming_track": "object_operation",
+      "definition": "无家园照料循环，以卡通动物头像或爬宠角色为核心棋盘对象，通过连线交换或路径牵引完成消除闯关。"
+    },
+    {
+      "tag_id": "creature_catching",
+      "parent_domain": "animals",
+      "label_zh": "幻兽伙伴的捕捉养成",
+      "label_en": "Creature Catching",
+      "naming_track": "venue_loop",
+      "definition": "以奇幻生物的野外捕捉、宠物蛋孵化、属性进化与编队冒险为核心循环。"
+    },
+    {
+      "tag_id": "mining_excavation",
+      "parent_domain": "industry_transport",
+      "label_zh": "矿山矿脉的钻探采掘",
+      "label_en": "Mining Excavation",
+      "naming_track": "object_operation",
+      "definition": "以矿井岩层、矿脉矿石与推土钻探机械为核心对象，通过破碎开采、矿石冶炼与矿区推进获取资源。"
+    },
+    {
+      "tag_id": "vehicle_traffic_dispatch",
+      "parent_domain": "industry_transport",
+      "label_zh": "车场载具的疏导整备",
+      "label_en": "Vehicle Traffic Dispatch",
+      "naming_track": "object_operation",
+      "definition": "以巴士、轿车、货运卡车与停车场站为核心对象，通过拥堵挪位疏导、乘客按色上车调度或车体整备完成关卡。"
+    },
+    {
+      "tag_id": "block_slide_clear",
+      "parent_domain": "craft_workshop",
+      "label_zh": "彩色方块的滑移消解",
+      "label_en": "Block Slide Clear",
+      "naming_track": "object_operation",
+      "definition": "以彩色几何滑块、立体方块、拼图块或软胶方块为核心对象，通过滑移出库、拼接或同色击碎完成消解。"
+    },
+    {
+      "tag_id": "goods_sort_match",
+      "parent_domain": "craft_workshop",
+      "label_zh": "立体日用杂物的归类配对",
+      "label_en": "Goods Sort Match",
+      "naming_track": "object_operation",
+      "definition": "无门店收银循环，以零食饮料、玩具日用品等立体杂物为核心对象，通过货架挪位归类或堆叠寻物完成三消配对。"
+    },
+    {
+      "tag_id": "fluid_bead_sort",
+      "parent_domain": "craft_workshop",
+      "label_zh": "彩珠与流砂的倾倒归集",
+      "label_en": "Fluid Bead Sort",
+      "naming_track": "object_operation",
+      "definition": "以彩色试剂液体、玻璃弹珠或流动彩砂为核心对象，通过容器倾倒、传送带落袋或物理流淌完成同色归集。"
+    },
+    {
+      "tag_id": "pixel_canvas_clear",
+      "parent_domain": "craft_workshop",
+      "label_zh": "像素图案画布的拆解还原",
+      "label_en": "Pixel Canvas Clear",
+      "naming_track": "object_operation",
+      "definition": "以彩色方格拼成的像素图案画布为核心对象，通过按色射击、队列搬运或填色拆解还原画面。"
+    },
+    {
+      "tag_id": "hardware_screw_disassembly",
+      "parent_domain": "craft_workshop",
+      "label_zh": "五金机械构件的拧卸拆解",
+      "label_en": "Hardware Screw Disassembly",
+      "naming_track": "object_operation",
+      "definition": "以彩色螺丝、螺母与多层金属机械板件为核心对象，通过按序拧卸孔位螺丝使板件脱落完成拆解。"
+    },
+    {
+      "tag_id": "tile_symbol_match",
+      "parent_domain": "craft_workshop",
+      "label_zh": "花色符号牌块的配对消除",
+      "label_en": "Tile Symbol Match",
+      "naming_track": "object_operation",
+      "definition": "以印有花色图案的平面方牌、麻将石牌或符号块为核心对象，通过槽位凑齐或盘面配对完成消除。"
+    },
+    {
+      "tag_id": "target_prop_smash",
+      "parent_domain": "craft_workshop",
+      "label_zh": "易碎靶标器物的炮击粉碎",
+      "label_en": "Target Prop Smash",
+      "naming_track": "object_operation",
+      "definition": "以陶罐、石柱、皇冠积木塔等易碎靶标器物为核心对象，通过角度瞄准炮击或物理撞击完成连锁粉碎。"
+    },
+    {
+      "tag_id": "yarn_knit_wind",
+      "parent_domain": "craft_workshop",
+      "label_zh": "毛线轴与针织图案的绕线编织",
+      "label_en": "Yarn Knit Wind",
+      "naming_track": "object_operation",
+      "definition": "以彩色毛线轴、毛线团与针织织物为核心对象，通过按色绕线收集线圈完成图案解绕与编织。"
+    }
+  ],
+  "noise_isolation_policy": {
+    "max_isolated_tags_in_full": 2,
+    "field_name": "noise_isolation",
+    "require_reason_field": "noise_isolation_reason",
+    "comment": "仅允许对榜单混入的无经营循环异质单例显式标记 noise_isolation=true 并附非空原因，其余非新品单例在 full 模式下默认阻断。"
+  },
   "tag_format": {
     "tag_id_regex": "^[a-z][a-z0-9_]{1,39}$",
     "tag_id_language": "english",
     "label_zh_min_chars": 2,
-    "label_zh_recommended_max_chars": 8,
-    "label_zh_hard_max_chars": 10,
+    "label_zh_recommended_max_chars": 14,
+    "label_zh_hard_max_chars": 16,
     "require_label_en": true,
     "require_definition": true,
     "require_include_and_exclude_examples": true
@@ -39,7 +323,7 @@
         "min": 1,
         "max": 1,
         "badge_color_role": "theme",
-        "guidance": "只记录玩家反复经营、修复或处理的对象。词名可用对象或场景名词，如「烘焙店」「海滨餐厅」。业态对象也可加「经营」「建设」「管理」命名，如「餐厅经营」「城镇建设」「酒店管理」。玩法词留在题材轴之外。一级题材取自 primary_domains，填写表中的 id。",
+        "guidance": "采用双轨结构命名：具备持续店面运营、建设翻修或生物养成主循环的产品用「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」，如「餐饮门店经营」「城镇社区建设」「宅邸庄园翻修」；无店面经营主循环的混合变形益智、纯棋盘消除、交通疏导与波次讨伐产品用「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「糖果甜点的棋盘消除」「车场载具的疏导整备」。严禁从定义里生硬摘字缩写，裸玩法词留在题材轴之外。一级题材取自 primary_domains，填写表中的 id，收敛时优先对照 seed_theme_catalog 归并。",
         "allow_parent_domain": true,
         "require_parent_domain": true
       },
@@ -316,7 +600,13 @@
         "超休闲",
         "放置",
         "卡牌",
-        "策略"
+        "策略",
+        "分拣",
+        "拼搭",
+        "拆解",
+        "射击",
+        "闯关",
+        "塔防"
       ],
       "en": [
         "merge",
@@ -335,7 +625,13 @@
         "idle",
         "idler",
         "arcade",
-        "tycoon"
+        "tycoon",
+        "sort",
+        "sorting",
+        "block",
+        "screw",
+        "shooter",
+        "towerdefense"
       ]
     },
     "platform_and_monetization_generics": {

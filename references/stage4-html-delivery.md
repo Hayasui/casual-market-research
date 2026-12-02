@@ -67,7 +67,7 @@
 ### N3 主题材胶囊与矩阵分组
 
 - 主榜与新品卡的主题材胶囊按「一级题材 › 二级题材」的顺序简写为「一级 › 二级」。胶囊的 `href`、`data-tag-id` 与产品卡的 `data-tags` 只绑定二级题材的英文 `tag_id`。
-- 矩阵主题材段按 `parent_domain` 插入**一级题材**分组小标题（取自 `primary_domains` 共 10 个一级题材，含新增「动物」`animals`），标题行跨满当前矩阵列。一级题材合计若有展示，须按报告名单（`in_report: true`）的 `unified_app_id` 去重，并单列在汇总区。
+- 矩阵主题材段按 `parent_domain` 插入**一级题材**分组小标题（取自 `primary_domains` 共 11 个一级题材，含「动物」`animals`、「悬疑探案」`mystery_crime` 与「工业交通」`industry_transport` 等），标题行跨满当前矩阵列。一级题材合计若有展示，须按报告名单（`in_report: true`）的 `unified_app_id` 去重，并单列在汇总区。
 - 标签胶囊允许折行，保留「一级 › 二级」的阅读顺序。
 - 二级题材标签为 10 个字并带一级题材前缀时，在 820px 和 540px 下都须完整留在卡内。
 - P4 的 2–6 字规则只约束固定 UI 徽章。`label_zh` 按词表原文显示。
