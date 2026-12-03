@@ -693,8 +693,8 @@
       "blind_qc_sample_size": 16,
       "blind_qc_per_subgenre": 4,
       "opportunity_cards_target": {
-        "min": 3,
-        "max": 5
+        "min": 4,
+        "max": 6
       },
       "enable_opportunity_cards": true,
       "opportunity_enable_conditions": {

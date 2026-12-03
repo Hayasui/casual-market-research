@@ -7,11 +7,11 @@
     {"id": "hotel_business", "label_zh": "商业经营"},
     {"id": "farm_countryside", "label_zh": "农牧乡村"},
     {"id": "fashion_styling", "label_zh": "时尚文娱"},
-    {"id": "town_community", "label_zh": "城镇文旅"},
+    {"id": "town_community", "label_zh": "城镇与地标"},
     {"id": "mystery_crime", "label_zh": "悬疑探案"},
     {"id": "fantasy_realm", "label_zh": "奇幻冒险", "full_only": true},
     {"id": "animals", "label_zh": "动物"},
-    {"id": "industry_transport", "label_zh": "工业交通", "full_only": true},
+    {"id": "industry_transport", "label_zh": "工业与交通", "full_only": true},
     {"id": "craft_workshop", "label_zh": "器物工坊", "full_only": true}
   ],
   "legacy_domain_id_map": {"care_medical": "hotel_business"},
@@ -295,7 +295,23 @@
     "max_isolated_tags_in_full": 2,
     "field_name": "noise_isolation",
     "require_reason_field": "noise_isolation_reason",
-    "comment": "仅允许对榜单混入的无经营循环异质单例显式标记 noise_isolation=true 并附非空原因，其余非新品单例在 full 模式下默认阻断。"
+    "comment": "仅允许对榜单混入的无经营循环异质单例显式标记 noise_isolation=true 并附非空原因（与 seed_singleton_policy 互斥，不得同时标记）；其余非新品且未命中 seed_singleton_policy 的存量单例在 full 模式下默认阻断。"
+  },
+  "seed_singleton_policy": {
+    "allow_verified_seed_singleton_in_full": true,
+    "require_in_report_hit": true,
+    "allowed_seed_tag_ids": [
+      "yarn_knit_wind",
+      "aquarium_scaping",
+      "hardware_screw_disassembly",
+      "florist_shop",
+      "target_prop_smash",
+      "tile_symbol_match",
+      "world_landmark",
+      "theme_park"
+    ],
+    "warning_type": "seed_singleton_retained",
+    "comment": "仅适用于 full 模式的 theme_primary 轴：当候选词严格属于 seed_theme_catalog 指定独立实物介质或专有空间基准词、在全发现池仅命中 1 款已核实存量产品、该唯一命中满足冻结名册 in_report=true 且未标记 noise_isolation 时，免除强行并入异质近邻词，转为结构化告警供签字确认；仅命中腰部存量（in_report=false）的单例仍保持阻断。"
   },
   "tag_format": {
     "tag_id_regex": "^[a-z][a-z0-9_]{1,39}$",
@@ -393,6 +409,63 @@
       "失踪悬案",
       "灾后求生"
     ]
+  },
+  "venue_skin_policy": {
+    "field_name": "venue_skin",
+    "display_label_zh": "具体包装",
+    "required": true,
+    "counts_toward_final_tags": false,
+    "exempt_from_blind_agreement": true,
+    "min_chars": 2,
+    "max_chars": 8,
+    "forbidden_hyperbole_terms": [
+      "帝国",
+      "复仇",
+      "梦幻",
+      "治愈",
+      "史诗",
+      "传奇",
+      "保卫战",
+      "狂潮",
+      "盛宴",
+      "终极",
+      "爆款",
+      "神作"
+    ],
+    "guidance": "用 2–8 字平实日常的场景加场所或物件名词记录该款产品的具体包装（如「小镇海滨餐厅」「环球美食餐厅」「甜品烘焙店」「古风茶楼」「社区药房」），不写剧情冲突词与买量夸张修辞。"
+  },
+  "opportunity_policy": {
+    "full_card_count": {
+      "min": 4,
+      "max": 6
+    },
+    "card_categories": [
+      {
+        "id": "direct_reference",
+        "label_zh": "可直接参考的题材组合",
+        "full_min": 2,
+        "full_max": 3,
+        "source_track": "venue_loop",
+        "description": "其他品类已验证流水或新品、合成报告名单缺席或偏少且世界观可直接迁入二合的题材组合。"
+      },
+      {
+        "id": "cross_genre_derivative",
+        "label_zh": "跨品类衍生题材组合",
+        "full_min": 2,
+        "full_max": 3,
+        "source_track": "object_operation",
+        "description": "从其他品类高流水或新品关卡操作信号提炼体验爽点，衍生出二合新空间整理或经营的调研命题，禁止原样照搬操作标签名。"
+      }
+    ],
+    "matrix_signals": {
+      "crowded": "供给充足（合成扎堆）",
+      "merge_regular": "供给充足（合成常规）",
+      "merge_proven": "供给充足",
+      "low_supply": "供给不足（合成偏少）",
+      "spillover_gap": "供给不足（合成空白）",
+      "derivative_ref": "仅作衍生参考",
+      "niche_watch": "需求存疑（样本待观察）"
+    }
   },
   "axis_forbidden_terms": {
     "presentation": [

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from copy import deepcopy
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from html import escape
 from html.parser import HTMLParser
@@ -23,7 +24,7 @@ SKILL_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import ident, read, write
+from common import ident, months, read, write
 
 GAMEPLAY_MARKET_SCOPE = "玩法大盘为合成、三消、模拟经营三类之和。混变益智取产品模型与益智品类的交集，单列展示，不计入该合计。"
 
@@ -96,6 +97,24 @@ APPROVED_INLINE_JS = """document.documentElement.classList.add('js-enabled');
   });
   hitsOnly.addEventListener('change', updateVisibility);
 
+  const setCell = (row, open) => {
+    if(!row) return;
+    row.classList.toggle('is-open', open);
+    const t = document.querySelector('.cell-drill[href="#' + row.id + '"]');
+    if(t) t.setAttribute('aria-expanded', String(open));
+  };
+  for(const t of document.querySelectorAll('.cell-drill')){
+    t.setAttribute('aria-expanded', 'false');
+    t.addEventListener('click', e => { e.preventDefault(); const r = byId(t.hash.slice(1)); setCell(r, !r?.classList.contains('is-open')); });
+  }
+  for(const c of document.querySelectorAll('.cd-close')){
+    c.addEventListener('click', e => {
+      e.preventDefault();
+      const row = c.closest('tr');
+      setCell(row, false);
+      if(row) document.querySelector('.cell-drill[href="#' + row.id + '"]')?.focus();
+    });
+  }
   function revealAnchor(hash){
     if(hash.startsWith('#src-')){
       const sources = byId('sources-fold');
@@ -108,6 +127,8 @@ APPROVED_INLINE_JS = """document.documentElement.classList.add('js-enabled');
       }
       const panel = target?.closest('.tab-panel');
       if(panel) byId('tab-radio-' + panel.id.slice(6)).checked = true;
+    } else if(hash.startsWith('#cd-')){
+      setCell(byId(hash.slice(1)), true);
     }
   }
   document.addEventListener('click', event => {
@@ -346,6 +367,19 @@ GAP_COLUMNS = (
 
 
 GAP_LEVELS = ("L1", "L2", "L3")
+_GAP_NOTE_PLACEHOLDER_RE = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
+
+
+def _valid_gap_supplement_text(value) -> tuple[bool, str | None]:
+    if not isinstance(value, str) or not value.strip():
+        return False, "须为非空字符串"
+    cleaned = value.strip()
+    if len(cleaned) < 4:
+        return False, f"长度 {len(cleaned)} < 4"
+    placeholder = _GAP_NOTE_PLACEHOLDER_RE.search(cleaned)
+    if placeholder:
+        return False, f"含占位词 {placeholder[0]!r}"
+    return True, None
 
 
 def _read_gap_entries(path):
@@ -367,8 +401,30 @@ def _validate_gap_entries(gaps):
             value = gap.get(field)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{entry}的 {field} 须为非空字符串。")
-        if gap.get("impact_level") not in GAP_LEVELS:
+        lvl = gap.get("impact_level")
+        if lvl not in GAP_LEVELS:
             raise ValueError(f"{entry}的 impact_level 须为 L1、L2 或 L3。")
+        for opt_field in _GAP_FALLBACK_FIELDS:
+            val = gap.get(opt_field)
+            if val in (None, "", []):
+                continue
+            text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
+            placeholder = _GAP_NOTE_PLACEHOLDER_RE.search(text)
+            if placeholder:
+                raise ValueError(f"{entry}的 {opt_field} 含占位词 {placeholder[0]!r}。")
+        for sup_field in ("supplement_source", "supplement_result"):
+            if gap.get(sup_field) is not None:
+                ok, reason = _valid_gap_supplement_text(gap.get(sup_field))
+                if not ok:
+                    raise ValueError(f"{entry}的 {sup_field} 无效：{reason}。")
+        if lvl == "L3" and any(k in gap for k in ("unified_app_id", "supplement_source", "supplement_result")):
+            uid = gap.get("unified_app_id")
+            if not isinstance(uid, str) or not uid.strip():
+                raise ValueError(f"{entry}（L3 补证）须填写非空字符串 unified_app_id。")
+            for sup_field in ("supplement_source", "supplement_result"):
+                ok, reason = _valid_gap_supplement_text(gap.get(sup_field))
+                if not ok:
+                    raise ValueError(f"{entry}（L3 补证）的 {sup_field} 无效：{reason}。")
 
 
 def _load_gap_register(data_dir):
@@ -424,6 +480,127 @@ def _gap_cell(value):
     return esc(value) if value not in (None, "") else "—"
 
 
+_HEX_UID_RE = re.compile(r"(?<![\w-])([0-9a-f]{24})(?![\w-])", re.IGNORECASE)
+_GAP_FALLBACK_FIELDS = frozenset({
+    "missing_evidence",
+    "affected_tables",
+    "affected_claim_types",
+    "allowed_release_scope",
+    "release_condition",
+})
+
+
+def _replace_hex_uids(text: str, all_prod_by_uid: dict) -> str:
+    def _sub(match: re.Match) -> str:
+        uid = match.group(1)
+        prod = all_prod_by_uid.get(uid) or all_prod_by_uid.get(uid.lower())
+        if isinstance(prod, dict) and prod.get("app_name"):
+            return str(prod["app_name"])
+        return uid
+
+    return _HEX_UID_RE.sub(_sub, text)
+
+
+def _gap_value_with_names(value, all_prod_by_uid: dict):
+    if isinstance(value, str):
+        return _replace_hex_uids(value, all_prod_by_uid)
+    if isinstance(value, list):
+        return [_gap_value_with_names(item, all_prod_by_uid) for item in value]
+    if isinstance(value, dict):
+        return {k: _gap_value_with_names(v, all_prod_by_uid) for k, v in value.items()}
+    return value
+
+
+def _is_nonempty_gap_value(value) -> bool:
+    if value in (None, "", []):
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(_is_nonempty_gap_value(item) for item in value)
+    if isinstance(value, dict):
+        return bool(value)
+    return True
+
+
+def _resolve_gap_cell(gap: dict, field: str, all_prod_by_uid: dict, comparison_names: dict) -> str:
+    raw = gap.get(field)
+    if _is_nonempty_gap_value(raw):
+        return _gap_cell(_gap_value_with_names(raw, all_prod_by_uid))
+    if field not in _GAP_FALLBACK_FIELDS:
+        return "—"
+
+    uid = str(gap.get("unified_app_id") or "").strip()
+    sup_src = _replace_hex_uids(str(gap.get("supplement_source") or "").strip(), all_prod_by_uid)
+    sup_res = _replace_hex_uids(str(gap.get("supplement_result") or "").strip(), all_prod_by_uid)
+    if not (uid or sup_src or sup_res):
+        return "—"
+
+    prod = (all_prod_by_uid.get(uid) or all_prod_by_uid.get(uid.lower())) if uid else None
+    if isinstance(prod, dict) and prod.get("app_name"):
+        app_label = str(prod["app_name"]).strip()
+    elif isinstance(gap.get("app_name"), str) and gap["app_name"].strip():
+        app_label = gap["app_name"].strip()
+    elif uid and not _HEX_UID_RE.fullmatch(uid):
+        app_label = uid
+    else:
+        app_label = "未登记产品" if uid else "相关产品"
+
+    sg_id = str(
+        gap.get("subgenre_id") or (prod.get("primary_subgenre") if isinstance(prod, dict) else "") or ""
+    ).strip()
+    sg_label = str(comparison_names.get(sg_id) or sg_id).strip()
+    lvl = str(gap.get("impact_level") or "").strip()
+    status_norm = str(gap.get("status") or "").strip().lower()
+    is_closed = status_norm in {"closed", "resolved", "已关闭", "已解决"}
+
+    if field == "missing_evidence":
+        prefix = f"{sg_label} · " if sg_label else ""
+        if lvl == "L3" and sup_src:
+            text = f"{prefix}{app_label}：缺棋盘与主场景双边同框实机图（已核来源：{sup_src}）"
+        elif sup_src:
+            text = f"{prefix}{app_label}：{lvl} 证据缺口（已登记核查来源：{sup_src}）"
+        else:
+            text = f"{prefix}{app_label}：{lvl} 证据缺口"
+    elif field == "affected_tables":
+        text = "全表" if lvl == "L1" else "第 2.1 节跨品类供给矩阵（呈现轴）、第 3 节产品卡与附录三实机图覆盖率"
+    elif field == "affected_claim_types":
+        if sup_res:
+            text = sup_res
+        elif lvl == "L3":
+            text = "单边实机画面判定呈现风格（置信度上限 medium）"
+        elif lvl == "L2":
+            text = "零实机图样本不计入呈现轴占比"
+        else:
+            text = "关键口径与样本证据缺失，暂缓相关结论"
+    elif field == "allowed_release_scope":
+        if lvl == "L3":
+            text = (
+                "允许随正式看板发布，已在附录三披露判定单元分布"
+                if (is_closed or (sup_src and sup_res))
+                else "按附录三披露范围随包发布（待补齐单边核查说明）"
+            )
+        elif lvl == "L2":
+            text = "缺项已关闭，解除对机会卡与矩阵信号的阻断" if is_closed else "阻断关联机会卡与矩阵供给信号"
+        elif lvl == "L1":
+            text = "缺项已关闭，允许纳入交付" if is_closed else "结项前阻断交付"
+        else:
+            text = "按缺项等级受控发布"
+    else:  # release_condition
+        if lvl == "L3":
+            if is_closed and sup_src and sup_res:
+                text = f"已完成二次补图核查（{sup_src}）并按单边实机定级"
+            elif is_closed:
+                text = "缺项已关闭，按单边实机口径归档"
+            elif sup_src and sup_res:
+                text = f"已登记补查来源（{sup_src}）与单边实机定级结论，按附录三披露范围随包发布"
+            else:
+                text = "待补齐补查来源与单边实机定级结论后按附录三披露发布"
+        else:
+            text = "缺项已关闭并完成核查" if is_closed else "补齐非买量实机证据并重跑门禁"
+    return esc(text)
+
+
 def _film_tag_id(film):
     return film.get("anchor_id") or film.get("linked_tag_id") or film.get("anchor_tag_id") or film.get("tag_id")
 
@@ -453,16 +630,27 @@ def _merge_fit_conditions(card: dict):
 
 
 def _warn_opportunity_categories(card: dict, roster_by_uid: dict, subgenres: dict) -> None:
-    validation = card.get("new_release_validation") or {}
+    validation = card.get("new_release_validation")
+    if not isinstance(validation, dict):
+        validation = {}
+    sgm = card.get("supply_gap_metrics")
+    if not isinstance(sgm, dict):
+        sgm = {}
+
+    def _as_seq(val) -> list:
+        if isinstance(val, list):
+            return val
+        return [val] if val is not None else []
+
     text = "\n".join(str(value) for value in (
         card.get("title") or "",
         card.get("summary_line") or "",
-        (card.get("supply_gap_metrics") or {}).get("benchmark_summary") or "",
+        sgm.get("benchmark_summary") or "",
         validation.get("note") or "",
-        *(_merge_fit_conditions(card) or []),
-        *(card.get("counterexamples_and_costs") or []),
-        *(card.get("min_validation_actions") or []),
-        *(card.get("research_angles") or []),
+        *_as_seq(_merge_fit_conditions(card)),
+        *_as_seq(card.get("counterexamples_and_costs")),
+        *_as_seq(card.get("min_validation_actions")),
+        *_as_seq(card.get("research_angles")),
     ))
     folded_text = text.casefold()
     for product in roster_by_uid.values():
@@ -480,11 +668,241 @@ def _warn_opportunity_categories(card: dict, roster_by_uid: dict, subgenres: dic
                       file=sys.stderr)
 
 
+VALID_NAMING_TRACKS = {"venue_loop", "object_operation"}
+_FACT_PREFIX_BLOCK_RE = re.compile(r"^\s*【主盲核对实值：[^】]*】\s*")
+FACT_PREFIX_AXES = (
+    ("theme_match", "主题材", "primary_theme", "blind_theme"),
+    ("presentation_match", "呈现", "primary_presentation", "blind_presentation"),
+    ("fusion_match", "融合", "primary_fusion", "blind_fusion"),
+    ("narrative_intensity_match", "叙事强度", "primary_narrative_intensity", "blind_narrative_intensity"),
+    ("narrative_match", "叙事类型", "primary_narrative_motif", "blind_narrative_motif"),
+    ("visual_unit_match", "判定单元", "primary_visual_unit", "blind_visual_unit"),
+)
+
+
+def _comp_value_label(val, vocab_map: dict) -> str:
+    if val in (None, ""):
+        return "无"
+    key = str(val)
+    if key in vocab_map:
+        return str(vocab_map[key].get("label_zh") or key)
+    return key
+
+
+def _adjudication_fact_prefix(comp: dict | None, vocab_map: dict) -> str:
+    if not isinstance(comp, dict):
+        return ""
+    parts = []
+    for match_key, axis_label, primary_key, blind_key in FACT_PREFIX_AXES:
+        if comp.get(match_key) is False:
+            p_label = _comp_value_label(comp.get(primary_key), vocab_map)
+            b_label = _comp_value_label(comp.get(blind_key), vocab_map)
+            parts.append(f"{axis_label} 主判「{p_label}」／盲测「{b_label}」")
+    if not parts:
+        return ""
+    return "【主盲核对实值：" + "；".join(parts) + "】"
+
+
+def _opportunity_category_map(blacklist_cfg: dict | None = None) -> dict:
+    if blacklist_cfg is None:
+        blacklist_cfg = read(SKILL_ROOT / "configs/tag_blacklist.json")
+    policy = blacklist_cfg.get("opportunity_policy") or {}
+    count_cfg = policy.get("full_card_count") or {}
+    full_min = int(count_cfg.get("min", 4))
+    full_max = int(count_cfg.get("max", 6))
+    categories: dict[str, dict] = {}
+    aliases: dict[str, str] = {}
+    for item in policy.get("card_categories") or []:
+        if not isinstance(item, dict) or not item.get("id") or not item.get("label_zh"):
+            continue
+        cid = str(item["id"]).strip()
+        label = str(item["label_zh"]).strip()
+        categories[cid] = {
+            "id": cid,
+            "label_zh": label,
+            "source_track": str(item.get("source_track") or "").strip(),
+            "full_min": int(item.get("full_min", 2)),
+            "full_max": int(item.get("full_max", 3)),
+        }
+        aliases[cid] = cid
+        aliases[label] = cid
+    return {
+        "full_min": full_min,
+        "full_max": full_max,
+        "categories": categories,
+        "aliases": aliases,
+    }
+
+
+def _resolve_opportunity_category(card_or_type, cat_map: dict) -> tuple[str | None, str]:
+    raw = card_or_type.get("opportunity_type") if isinstance(card_or_type, dict) else card_or_type
+    if not isinstance(raw, str):
+        return None, ""
+    cid = cat_map["aliases"].get(raw.strip())
+    if cid is None:
+        return None, ""
+    return cid, cat_map["categories"][cid]["label_zh"]
+
+
+def _norm_opp_text(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", str(text or "").casefold(), flags=re.UNICODE)
+
+
+def _resolve_theme_tracks(vocab: list[dict], blacklist_cfg: dict) -> tuple[dict[str, str], list[str]]:
+    seed_tracks = {
+        str(s["tag_id"]): s.get("naming_track")
+        for s in (blacklist_cfg.get("seed_theme_catalog") or [])
+        if isinstance(s, dict) and s.get("tag_id")
+    }
+    tracks: dict[str, str] = {}
+    errors: list[str] = []
+    for v in vocab:
+        if v.get("axis") != "theme_primary":
+            continue
+        tid = v["tag_id"]
+        raw = v.get("naming_track")
+        if raw is not None and not isinstance(raw, str):
+            errors.append(f"vocab theme_primary '{tid}': naming_track must be a string, got {type(raw).__name__}")
+            continue
+        track = seed_tracks[tid] if raw in (None, "") and tid in seed_tracks else raw
+        if raw not in (None, "") and tid in seed_tracks and raw != seed_tracks[tid]:
+            errors.append(
+                f"vocab theme_primary '{tid}': naming_track {raw!r} mismatches seed_theme_catalog {seed_tracks[tid]!r}"
+            )
+        if track not in VALID_NAMING_TRACKS:
+            errors.append(f"vocab theme_primary '{tid}': missing or invalid naming_track {raw!r}")
+        else:
+            tracks[tid] = track
+    return tracks, errors
+
+
+def _product_rev_sort_key(product: dict, market_idx: MarketIndex) -> tuple[int, float, int, str]:
+    _, rv = market_idx.total_tok("product", product["entity_id"], "revenue")
+    return (
+        0 if rv is not None else 1,
+        -(float(rv) if rv is not None else 0.0),
+        product.get("subgenre_rank") if product.get("subgenre_rank") is not None else 9999,
+        str(product["unified_app_id"]),
+    )
+
+
+def _dedup_product_tags(tags) -> list[dict]:
+    seen: set[tuple[str | None, str | None]] = set()
+    out: list[dict] = []
+    for tag in tags or []:
+        if not isinstance(tag, dict):
+            continue
+        key = (tag.get("slot"), tag.get("tag_id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(tag)
+    return out
+
+
+def _market_monthly_records(market_res: dict | None) -> list[dict]:
+    if not isinstance(market_res, dict):
+        return []
+    recs = market_res.get("records")
+    if isinstance(recs, list):
+        return recs
+    for key in ("cells", "input_records"):
+        rows = market_res.get(key)
+        if isinstance(rows, list) and rows:
+            return rows
+    return []
+
+
+def _window_months_from(run_state: dict | None = None, market_res: dict | None = None,
+                        roster: dict | None = None) -> list[str]:
+    for obj in (run_state, market_res, roster):
+        if not isinstance(obj, dict):
+            continue
+        ms = obj.get("months")
+        if isinstance(ms, list) and ms and all(isinstance(m, str) and m.strip() for m in ms):
+            return [m.strip() for m in ms]
+        win = obj.get("window")
+        if isinstance(win, dict) and isinstance(win.get("start"), str) and isinstance(win.get("end"), str):
+            s, e = win["start"].strip(), win["end"].strip()
+            if re.fullmatch(r"\d{4}-\d{2}", s):
+                s += "-01"
+            if re.fullmatch(r"\d{4}-\d{2}", e):
+                e += "-01"
+            try:
+                return months(s, e)
+            except ValueError:
+                pass
+    return []
+
+
+def _category_missing_months(monthly_rows: list[dict], entity_id: str, win_months: list[str]) -> dict[str, list[str]]:
+    win_set = set(win_months)
+    missing: dict[str, list[str]] = {}
+    for metric in ("revenue", "downloads"):
+        rows = [
+            r for r in monthly_rows
+            if isinstance(r, dict)
+            and r.get("entity_type") == "category"
+            and r.get("entity_id") == entity_id
+            and r.get("metric") == metric
+            and (not win_set or r.get("month") in win_set)
+        ]
+        bad: list[str] = []
+        seen_ok: set[str] = set()
+        for r in rows:
+            m = r.get("month")
+            if r.get("value") is None or r.get("status") == "conflict":
+                if m:
+                    bad.append(str(m))
+            elif m:
+                seen_ok.add(str(m))
+        if win_set:
+            bad.extend(sorted(win_set - seen_ok))
+        elif not rows:
+            bad.append("all")
+        if bad:
+            missing[metric] = sorted(set(bad))
+    return missing
+
+
 def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict, films: dict | None,
-                           workspace_cfg: dict, *, preset: str, subgenres: dict) -> list[str]:
+                           workspace_cfg: dict, *, preset: str, subgenres: dict,
+                           blacklist_cfg: dict | None = None,
+                           opportunities_enabled: bool | None = None,
+                           market_res: dict | None = None,
+                           subgenres_cfg: dict | None = None,
+                           win_months: list[str] | None = None) -> list[str]:
     errors = []
+    if blacklist_cfg is None:
+        blacklist_cfg = read(SKILL_ROOT / "configs/tag_blacklist.json")
+    if subgenres_cfg is None:
+        subgenres_cfg = read(SKILL_ROOT / "configs/subgenres.json")
+    if opportunities_enabled is None:
+        opportunities_enabled = preset == "full"
     if corpus.get("status") != "verified" or not (corpus.get("qc_summary") or {}).get("passed"):
         errors.append("tagged_corpus.json is not verified/passed")
+
+    if opportunities_enabled:
+        low_conf = [
+            str(p.get("unified_app_id") or p.get("app_name") or f"index_{idx}")
+            for idx, p in enumerate(corpus.get("products") or [])
+            if isinstance(p, dict) and p.get("confidence") == "low"
+        ]
+        if low_conf:
+            errors.append(f"unresolved confidence='low' products block opportunity cards: {low_conf}")
+        monthly_rows = _market_monthly_records(market_res)
+        if monthly_rows:
+            eff_months = list(win_months) if win_months else _window_months_from(None, market_res, roster)
+            preset_enabled = (
+                ((subgenres_cfg.get("presets") or {}).get(preset) or {}).get("enabled_subgenres")
+                or list(subgenres)
+            )
+            for sg_id in preset_enabled:
+                missing_map = _category_missing_months(monthly_rows, sg_id, eff_months)
+                if missing_map:
+                    errors.append(
+                        f"subgenre '{sg_id}' has missing monthly data {missing_map}; cannot enable opportunity cards"
+                    )
 
     roster_by_uid = {str(p["unified_app_id"]): p for p in roster.get("products", [])}
     corpus_by_uid = {str(p["unified_app_id"]): p for p in corpus.get("products", [])}
@@ -492,7 +910,10 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
     if missing_corpus_uids:
         errors.append(f"products missing from tagged_corpus: {sorted(missing_corpus_uids)}")
 
-    vocab_map = {v["tag_id"]: v for v in corpus.get("vocab", [])}
+    vocab_list = corpus.get("vocab", [])
+    theme_tracks, track_errors = _resolve_theme_tracks(vocab_list, blacklist_cfg)
+    errors.extend(track_errors)
+    vocab_map = {v["tag_id"]: v for v in vocab_list}
     axes_by_label = defaultdict(set)
     for v in vocab_map.values():
         axes_by_label[v["label_zh"]].add(v["axis"])
@@ -501,7 +922,33 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
             if t.get("tag_id") not in vocab_map:
                 errors.append(f"product {p.get('app_name')} uses unknown tag_id {t.get('tag_id')}")
 
-    opp_cards = opps.get("cards", [])
+    cat_map = _opportunity_category_map(blacklist_cfg)
+    parent_labels = {
+        domain["id"]: domain["label_zh"]
+        for domain in (blacklist_cfg.get("primary_domains") or [])
+        if isinstance(domain, dict) and domain.get("id") and domain.get("label_zh")
+    }
+    legacy_domain_map = blacklist_cfg.get("legacy_domain_id_map") or {}
+    matrix_theme_rows = {
+        row.get("tag_id"): row
+        for row in (matrix.get("theme_rows") or [])
+        if isinstance(row, dict) and row.get("tag_id")
+    }
+
+    raw_cards = opps.get("cards", [])
+    if raw_cards is None:
+        opp_cards = []
+    elif not isinstance(raw_cards, list):
+        errors.append("opportunities.cards must be an array")
+        opp_cards = []
+    else:
+        opp_cards = raw_cards
+
+    if opportunities_enabled:
+        full_min, full_max = cat_map["full_min"], cat_map["full_max"]
+        if not (full_min <= len(opp_cards) <= full_max):
+            errors.append(f"opportunities cards count {len(opp_cards)} outside [{full_min}, {full_max}]")
+
     film_list = films.get("films", []) if films is not None else []
     film_ids = {f.get("film_id") for f in film_list if f.get("film_id")}
 
@@ -510,31 +957,149 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
                       "min_validation_actions")
     if films is not None:
         req_opp_fields += ("linked_film_ids",)
-    for card in opp_cards:
-        oid = card.get("opp_id", "unknown_opp")
+
+    seen_opp_ids: set[str] = set()
+    cat_counts = {cid: 0 for cid in cat_map["categories"]}
+    for card_idx, card in enumerate(opp_cards):
+        if not isinstance(card, dict):
+            errors.append(f"opportunity[{card_idx}]: card must be an object")
+            continue
+        raw_oid = card.get("opp_id")
+        oid_valid = isinstance(raw_oid, str) and bool(raw_oid.strip())
+        oid = raw_oid.strip() if oid_valid else f"index_{card_idx}"
+        if opportunities_enabled:
+            if not oid_valid:
+                errors.append(f"opportunity[{card_idx}]: opp_id must be a nonempty string")
+            elif oid in seen_opp_ids:
+                errors.append(f"opportunity {oid}: duplicate opp_id")
+            if oid_valid:
+                seen_opp_ids.add(oid)
         for f in req_opp_fields:
             if not card.get(f):
                 errors.append(f"opportunity {oid}: missing required field '{f}'")
         if not _merge_fit_conditions(card):
             errors.append(f"opportunity {oid}: missing required field 'merge_fit_conditions'")
-        target_tag_ids = card.get("target_tag_ids", [])
+
+        cat_id, _ = _resolve_opportunity_category(card, cat_map)
+        if opportunities_enabled:
+            if cat_id is None:
+                errors.append(
+                    f"opportunity {oid}: invalid opportunity_type {card.get('opportunity_type')!r}; "
+                    f"expected one of {sorted(cat_map['aliases'])}"
+                )
+            else:
+                cat_counts[cat_id] += 1
+
+        raw_targets = card.get("target_tag_ids")
+        if raw_targets and not isinstance(raw_targets, list):
+            errors.append(f"opportunity {oid}: target_tag_ids must be an array")
+            target_tag_ids = []
+        else:
+            target_tag_ids = raw_targets if isinstance(raw_targets, list) else []
+        if opportunities_enabled and isinstance(raw_targets, list):
+            if (
+                not (1 <= len(raw_targets) <= 3)
+                or any(not isinstance(tid, str) or not tid.strip() for tid in raw_targets)
+                or len(set(raw_targets)) != len(raw_targets)
+            ):
+                errors.append(
+                    f"opportunity {oid}: target_tag_ids must be a list of 1-3 unique nonempty strings"
+                )
         for tid in target_tag_ids:
-            if tid not in vocab_map:
+            if not isinstance(tid, str) or tid not in vocab_map:
                 errors.append(f"opportunity {oid}: unknown tag_id '{tid}'")
-        validation = card.get("new_release_validation") or {}
+        theme_tids = [
+            tid for tid in target_tag_ids
+            if isinstance(tid, str) and tid in vocab_map and vocab_map[tid].get("axis") == "theme_primary"
+        ]
+        if opportunities_enabled:
+            if "merge_fit_conditions" in card:
+                raw_mfc = card.get("merge_fit_conditions")
+                mfc_name = "merge_fit_conditions"
+            elif "merge2_fit_conditions" in card:
+                raw_mfc = card.get("merge2_fit_conditions")
+                mfc_name = "merge2_fit_conditions"
+            else:
+                raw_mfc = None
+                mfc_name = "merge_fit_conditions"
+            if (
+                not isinstance(raw_mfc, list)
+                or not (2 <= len(raw_mfc) <= 3)
+                or any(not isinstance(item, str) or not item.strip() for item in raw_mfc)
+            ):
+                errors.append(f"opportunity {oid}: {mfc_name} must be a list of 2-3 nonempty strings")
+            raw_cec = card.get("counterexamples_and_costs")
+            if (
+                not isinstance(raw_cec, list)
+                or len(raw_cec) < 1
+                or any(not isinstance(item, str) or not item.strip() for item in raw_cec)
+            ):
+                errors.append(f"opportunity {oid}: counterexamples_and_costs must be a nonempty list of nonempty strings")
+            raw_mva = card.get("min_validation_actions")
+            if (
+                not isinstance(raw_mva, list)
+                or not (1 <= len(raw_mva) <= 3)
+                or any(not isinstance(item, str) or not item.strip() for item in raw_mva)
+            ):
+                errors.append(f"opportunity {oid}: min_validation_actions must be a list of 1-3 nonempty strings")
+            if not theme_tids:
+                errors.append(f"opportunity {oid}: target_tag_ids must contain at least one theme_primary tag")
+            for tid in theme_tids:
+                mrow = matrix_theme_rows.get(tid)
+                if mrow is None:
+                    row_total = 0
+                elif mrow.get("total_count") is not None:
+                    row_total = int(mrow["total_count"])
+                else:
+                    row_total = sum(int((c or {}).get("count", 0)) for c in (mrow.get("cells") or {}).values())
+                if row_total < 1:
+                    errors.append(
+                        f"机会卡 {oid}：源锚点 '{tid}' 在跨品类报告名单中总命中数 total_count={row_total} < 1"
+                    )
+            if cat_id is not None:
+                expected_track = cat_map["categories"][cat_id]["source_track"]
+                for tid in theme_tids:
+                    actual_track = theme_tracks.get(tid)
+                    if actual_track != expected_track:
+                        errors.append(
+                            f"opportunity {oid}: theme_primary '{tid}' naming_track {actual_track!r} "
+                            f"does not match category '{cat_id}' required source_track {expected_track!r}"
+                        )
+
+        raw_validation = card.get("new_release_validation")
+        if opportunities_enabled and not isinstance(raw_validation, dict):
+            errors.append(f"机会卡 {oid}：new_release_validation 须为对象")
+        validation = raw_validation if isinstance(raw_validation, dict) else {}
+        raw_benchmarks = card.get("benchmark_products")
+        if opportunities_enabled and (not isinstance(raw_benchmarks, list) or not raw_benchmarks):
+            errors.append(f"机会卡 {oid}：benchmark_products 须为非空数组（至少 1 项）")
         benchmarks = []
-        for index, ref in enumerate(card.get("benchmark_products") or []):
-            if not isinstance(ref, dict) or not {"unified_app_id", "subgenre_id"} <= ref.keys():
-                errors.append(f"机会卡 {oid} 品类核对失败：benchmark_products[{index}] 必须是含 unified_app_id 和 subgenre_id 的对象")
+        for index, ref in enumerate(raw_benchmarks if isinstance(raw_benchmarks, list) else []):
+            if (
+                not isinstance(ref, dict)
+                or not {"unified_app_id", "subgenre_id"} <= ref.keys()
+                or not isinstance(ref.get("unified_app_id"), str)
+                or not ref["unified_app_id"].strip()
+                or not isinstance(ref.get("subgenre_id"), str)
+                or not ref["subgenre_id"].strip()
+            ):
+                errors.append(f"机会卡 {oid} 品类核对失败：benchmark_products[{index}] 必须是含非空 unified_app_id 和 subgenre_id 的对象")
                 continue
             benchmarks.append(ref)
-        linked_new = validation.get("linked_new_app_ids") or []
+        raw_linked_new = validation.get("linked_new_app_ids")
+        if raw_linked_new is not None and not isinstance(raw_linked_new, list):
+            errors.append(f"机会卡 {oid}：new_release_validation.linked_new_app_ids 须为数组")
+            linked_new = []
+        else:
+            linked_new = raw_linked_new or []
         for ref in [*benchmarks, *linked_new]:
             uid = ref.get("unified_app_id") if isinstance(ref, dict) else ref
             product = roster_by_uid.get(str(uid))
             if product is None:
                 errors.append(f"机会卡 {oid} 品类核对失败：产品 {uid!r} 不在冻结名单中")
                 continue
+            if opportunities_enabled and product.get("in_report") is not True:
+                errors.append(f"机会卡 {oid} 品类核对失败：产品 {uid!r} 不在报告名单（in_report is True）内")
             expected = product["primary_subgenre"]
             subgenre = ref.get("subgenre_id") if isinstance(ref, dict) else validation.get("subgenre_id", expected)
             if subgenre != expected:
@@ -542,6 +1107,272 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
             tagged_product = corpus_by_uid.get(str(uid), {})
             if not any(tag.get("tag_id") in target_tag_ids for tag in tagged_product.get("tags", [])):
                 errors.append(f"机会卡 {oid} 品类核对失败：产品 {uid} 未命中本卡任何目标标签")
+
+        if opportunities_enabled:
+            nr_note = validation.get("note")
+            if not isinstance(nr_note, str) or not nr_note.strip():
+                errors.append(f"机会卡 {oid}：new_release_validation.note 须为非空字符串")
+            if linked_new:
+                nr_win = roster.get("new_release_window")
+                win_start = win_end = None
+                if (
+                    isinstance(nr_win, dict)
+                    and isinstance(nr_win.get("start"), str)
+                    and isinstance(nr_win.get("end"), str)
+                ):
+                    try:
+                        win_start = date.fromisoformat(nr_win["start"].strip()[:10])
+                        win_end = date.fromisoformat(nr_win["end"].strip()[:10])
+                    except ValueError:
+                        win_start = win_end = None
+                for ref in linked_new:
+                    uid = ref.get("unified_app_id") if isinstance(ref, dict) else ref
+                    product = roster_by_uid.get(str(uid))
+                    if product is None:
+                        continue
+                    if product.get("is_new_release") is not True:
+                        errors.append(
+                            f"机会卡 {oid}：linked_new_app_ids 产品 {uid!r} 必须为已核验近一年新品（is_new_release=true）"
+                        )
+                    launch_raw = product.get("effective_launch_date")
+                    if (
+                        win_start is not None
+                        and win_end is not None
+                        and isinstance(launch_raw, str)
+                        and launch_raw.strip()
+                    ):
+                        try:
+                            launch_date = date.fromisoformat(launch_raw.strip()[:10])
+                        except ValueError:
+                            errors.append(
+                                f"机会卡 {oid}：新品 {uid!r} effective_launch_date {launch_raw!r} 日期格式无效"
+                            )
+                        else:
+                            if not (win_start <= launch_date <= win_end):
+                                errors.append(
+                                    f"机会卡 {oid}：新品 {uid!r} effective_launch_date {launch_raw} 超出新品窗口 [{win_start}, {win_end}]"
+                                )
+            elif raw_linked_new is None or isinstance(raw_linked_new, list):
+                if validation.get("status") != "unvalidated_cross_category_inference":
+                    errors.append(
+                        f"机会卡 {oid}：linked_new_app_ids 为空时，new_release_validation.status 须为 "
+                        f"'unvalidated_cross_category_inference'，got {validation.get('status')!r}"
+                    )
+
+            valid_report_benchmarks = [
+                ref for ref in benchmarks
+                if (p := roster_by_uid.get(str(ref["unified_app_id"]))) is not None
+                and p.get("in_report") is True
+            ]
+            if valid_report_benchmarks and theme_tids:
+                if not any(
+                    tag.get("tag_id") in theme_tids
+                    for ref in valid_report_benchmarks
+                    for tag in (corpus_by_uid.get(str(ref["unified_app_id"]), {}).get("tags") or [])
+                ):
+                    errors.append(
+                        f"机会卡 {oid}：benchmark_products 须至少有 1 款命中本卡 theme_primary 源锚点 {theme_tids}"
+                    )
+                elif not any(
+                    roster_by_uid[str(ref["unified_app_id"])].get("primary_subgenre") != "merge"
+                    and any(
+                        tag.get("tag_id") in theme_tids
+                        for tag in (corpus_by_uid.get(str(ref["unified_app_id"]), {}).get("tags") or [])
+                    )
+                    for ref in valid_report_benchmarks
+                ):
+                    errors.append(
+                        f"机会卡 {oid}：benchmark_products 须至少有 1 款非合成品类（primary_subgenre != 'merge'）"
+                        f"报告名单产品命中本卡 theme_primary 源锚点 {theme_tids}"
+                    )
+
+            sgm = card.get("supply_gap_metrics")
+            if not isinstance(sgm, dict):
+                errors.append(f"机会卡 {oid}：supply_gap_metrics 须为对象")
+            else:
+                bsum = sgm.get("benchmark_summary")
+                if not isinstance(bsum, str) or not bsum.strip():
+                    errors.append(f"机会卡 {oid}：supply_gap_metrics.benchmark_summary 须为非空字符串")
+                actual_merge_cnt: int | None = None
+                actual_other_cnt: int | None = None
+                actual_other_rev: Decimal | None = None
+                if len(theme_tids) == 1:
+                    mrow = matrix_theme_rows.get(theme_tids[0])
+                    if mrow is not None:
+                        mcells = mrow.get("cells") or {}
+                        actual_merge_cnt = int((mcells.get("merge") or {}).get("count") or 0)
+                        actual_other_cnt = sum(
+                            int((cell or {}).get("count") or 0) for sg, cell in mcells.items() if sg != "merge"
+                        )
+                        actual_other_rev = sum(
+                            (Decimal(str(0 if (cell or {}).get("revenue_6m_usd") is None else (cell or {}).get("revenue_6m_usd")))
+                             for sg, cell in mcells.items() if sg != "merge"),
+                            Decimal("0"),
+                        )
+                elif len(theme_tids) > 1:
+                    theme_set = set(theme_tids)
+                    matched_report = []
+                    for uid, rp in roster_by_uid.items():
+                        if rp.get("in_report") is not True:
+                            continue
+                        tp = corpus_by_uid.get(uid) or {}
+                        if any(t.get("tag_id") in theme_set for t in (tp.get("tags") or [])):
+                            matched_report.append(rp)
+                    actual_merge_cnt = sum(1 for rp in matched_report if rp.get("primary_subgenre") == "merge")
+                    actual_other_cnt = sum(1 for rp in matched_report if rp.get("primary_subgenre") != "merge")
+                    if market_res is not None:
+                        sgm_midx = MarketIndex(market_res)
+                        rev_total = Decimal("0")
+                        for rp in matched_report:
+                            if rp.get("primary_subgenre") != "merge":
+                                _, rv = sgm_midx.total_tok("product", rp["entity_id"], "revenue")
+                                if rv is not None:
+                                    rev_total += Decimal(str(rv))
+                        actual_other_rev = rev_total
+
+                if "merge_count" in sgm and actual_merge_cnt is not None:
+                    mc_val = sgm["merge_count"]
+                    if type(mc_val) is not int or mc_val != actual_merge_cnt:
+                        errors.append(
+                            f"机会卡 {oid}：supply_gap_metrics.merge_count={mc_val!r} 与重算值 {actual_merge_cnt} 不符"
+                        )
+                if "other_count" in sgm and actual_other_cnt is not None:
+                    oc_val = sgm["other_count"]
+                    if type(oc_val) is not int or oc_val != actual_other_cnt:
+                        errors.append(
+                            f"机会卡 {oid}：supply_gap_metrics.other_count={oc_val!r} 与重算值 {actual_other_cnt} 不符"
+                        )
+                if "other_revenue_6m_usd" in sgm and actual_other_rev is not None:
+                    or_val = sgm["other_revenue_6m_usd"]
+                    rev_ok = False
+                    if not isinstance(or_val, bool) and isinstance(or_val, (int, float, Decimal)):
+                        try:
+                            dec_val = Decimal(str(or_val))
+                            rev_ok = dec_val.is_finite() and abs(dec_val - actual_other_rev) <= Decimal("0.01")
+                        except InvalidOperation:
+                            rev_ok = False
+                    if not rev_ok:
+                        errors.append(
+                            f"机会卡 {oid}：supply_gap_metrics.other_revenue_6m_usd={or_val!r} "
+                            f"与重算值 {actual_other_rev} 偏差超过 0.01"
+                        )
+
+                mrefs = sgm.get("metric_refs")
+                if mrefs:
+                    if not isinstance(mrefs, list):
+                        errors.append(f"机会卡 {oid}：supply_gap_metrics.metric_refs 须为数组")
+                    else:
+                        for mr_idx, mr in enumerate(mrefs):
+                            if not isinstance(mr, dict):
+                                errors.append(f"机会卡 {oid}：metric_refs[{mr_idx}] 须为对象")
+                                continue
+                            jp = mr.get("json_pointer")
+                            if not isinstance(jp, str) or not jp.startswith("/") or not jp.strip("/"):
+                                errors.append(
+                                    f"机会卡 {oid}：metric_refs[{mr_idx}].json_pointer 须为 '/' 开头的非空字符串"
+                                )
+                                continue
+                            match = mr.get("match")
+                            if match is not None and not isinstance(match, dict):
+                                errors.append(f"机会卡 {oid}：metric_refs[{mr_idx}].match 须为对象")
+                                continue
+                            if market_res is not None and isinstance(match, dict) and "entity_id" in match:
+                                pool_key = jp.lstrip("/").split("/", 1)[0]
+                                pool = market_res.get(pool_key)
+                                if not isinstance(pool, list) or not any(
+                                    isinstance(rec, dict) and all(rec.get(k) == v for k, v in match.items())
+                                    for rec in pool
+                                ):
+                                    errors.append(
+                                        f"机会卡 {oid}：metric_refs[{mr_idx}] 在 market_result.{pool_key} "
+                                        f"中找不到匹配 match={match!r} 的记录"
+                                    )
+
+            if cat_id == "direct_reference":
+                for tid in theme_tids:
+                    mrow = matrix_theme_rows.get(tid)
+                    if mrow is None:
+                        errors.append(f"机会卡 {oid}（direct_reference）：源锚点 '{tid}' 未出现在 supply_matrix.theme_rows 中")
+                        continue
+                    cells = mrow.get("cells") or {}
+                    merge_cnt = int((cells.get("merge") or {}).get("count", 0))
+                    other_cnt = sum(int((cell or {}).get("count", 0)) for sg, cell in cells.items() if sg != "merge")
+                    sig_code = mrow.get("signal_code")
+                    if other_cnt < 1 or merge_cnt > 1 or sig_code in {"crowded", "merge_regular", "merge_proven"}:
+                        errors.append(
+                            f"机会卡 {oid}（direct_reference）供给校验失败：源锚点 '{tid}' "
+                            f"merge_count={merge_cnt}, other_cnt={other_cnt}, signal_code={sig_code!r}"
+                        )
+            elif cat_id == "cross_genre_derivative":
+                raw_title = card.get("title")
+                title_str = raw_title.strip() if isinstance(raw_title, str) else ""
+                if len(re.sub(r"\s+", "", title_str)) < 4 or "×" in title_str:
+                    errors.append(
+                        f"机会卡 {oid}（cross_genre_derivative）标题 {title_str!r} 须去空白不少于 4 字且不含 '×'"
+                    )
+                norm_title = _norm_opp_text(title_str)
+                for tid in theme_tids:
+                    t_entry = vocab_map[tid]
+                    lbl = str(t_entry.get("label_zh") or "").strip()
+                    pd_raw = t_entry.get("parent_domain")
+                    pd_norm = legacy_domain_map.get(pd_raw, pd_raw) if isinstance(pd_raw, str) else pd_raw
+                    pl_candidates = {parent_labels.get(pd_raw), parent_labels.get(pd_norm)} - {None, ""}
+                    copied = {_norm_opp_text(lbl)} | {_norm_opp_text(f"{pl} › {lbl}") for pl in pl_candidates}
+                    if norm_title and norm_title in copied:
+                        errors.append(
+                            f"机会卡 {oid}（cross_genre_derivative）标题 {title_str!r} 禁止原样照搬操作标签名 '{lbl}'"
+                        )
+                dms = card.get("derived_merge_space")
+                if not isinstance(dms, str) or not dms.strip():
+                    errors.append(f"机会卡 {oid}（cross_genre_derivative）缺少非空字符串 derived_merge_space")
+
+            oc = card.get("order_carrier")
+            if not isinstance(oc, str) or not oc.strip():
+                errors.append(f"机会卡 {oid} 缺少非空字符串 order_carrier")
+            ce_list = card.get("merge_waist_counterexamples")
+            if not isinstance(ce_list, list) or not ce_list:
+                errors.append(f"机会卡 {oid} 的 merge_waist_counterexamples 须为非空对象数组")
+            else:
+                for ce_idx, ce in enumerate(ce_list):
+                    if not isinstance(ce, dict):
+                        errors.append(f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 须为对象")
+                        continue
+                    ce_note = ce.get("note")
+                    if not isinstance(ce_note, str) or not ce_note.strip():
+                        errors.append(f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}].note 须为非空字符串")
+                    raw_ce_uid = ce.get("unified_app_id")
+                    if raw_ce_uid is not None and not isinstance(raw_ce_uid, str):
+                        errors.append(
+                            f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}].unified_app_id 须为字符串"
+                        )
+                        ce_uid = ""
+                    else:
+                        ce_uid = raw_ce_uid.strip() if isinstance(raw_ce_uid, str) else ""
+                    if ce_uid:
+                        ce_prod = roster_by_uid.get(ce_uid)
+                        if ce_prod is None:
+                            errors.append(
+                                f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 产品 {ce_uid!r} 不在名册中"
+                            )
+                        elif ce_prod.get("primary_subgenre") != "merge":
+                            errors.append(
+                                f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 产品 {ce_uid!r} "
+                                f"primary_subgenre={ce_prod.get('primary_subgenre')!r}，须为 'merge'"
+                            )
+                    raw_ce_name = ce.get("app_name")
+                    has_ce_name = isinstance(raw_ce_name, str) and bool(raw_ce_name.strip())
+                    if not ce_uid and not has_ce_name:
+                        errors.append(
+                            f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 须至少提供有效 unified_app_id 或非空 app_name"
+                        )
+            afq = card.get("audience_fit_questions")
+            valid_afq = (
+                (isinstance(afq, str) and bool(afq.strip()))
+                or (isinstance(afq, list) and bool(afq) and all(isinstance(q, str) and bool(q.strip()) for q in afq))
+            )
+            if not valid_afq:
+                errors.append(f"机会卡 {oid} 的 audience_fit_questions 须为非空字符串或全部非空字符串的非空列表")
+
         recommended = card.get("recommended_presentation")
         invalid_recommendation = recommended is not None and not isinstance(recommended, str)
         if isinstance(recommended, str) and (rec_val := recommended.strip()):
@@ -555,18 +1386,48 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
         if invalid_recommendation:
             errors.append(f"机会卡 {oid} 的 recommended_presentation 必须为呈现轴词条或字符串说明")
         angles = card.get("research_angles")
-        if angles not in (None, []) and (
+        invalid_angles = (
             not isinstance(angles, list)
             or not 3 <= len(angles) <= 5
             or any(not isinstance(angle, str) or not angle.strip() for angle in angles)
+        )
+        if (opportunities_enabled and invalid_angles) or (
+            not opportunities_enabled and angles not in (None, []) and invalid_angles
         ):
-            errors.append(f"机会卡 {oid} 的 research_angles 须留空或填写 3–5 条非空字符串")
+            errors.append(
+                f"机会卡 {oid} 的 research_angles 须填写 3–5 条非空字符串"
+                if opportunities_enabled
+                else f"机会卡 {oid} 的 research_angles 须留空或填写 3–5 条非空字符串"
+            )
         else:
             _warn_opportunity_categories(card, roster_by_uid, subgenres)
         if films is not None:
-            for fid in card.get("linked_film_ids") or []:
-                if fid not in film_ids:
-                    errors.append(f"opportunity {oid}: linked_film_id '{fid}' not found in film_refs.json")
+            raw_lfids = card.get("linked_film_ids")
+            if opportunities_enabled:
+                if (
+                    not isinstance(raw_lfids, list)
+                    or not (1 <= len(raw_lfids) <= 2)
+                    or any(not isinstance(fid, str) or not fid.strip() for fid in raw_lfids)
+                    or len(set(raw_lfids)) != len(raw_lfids)
+                ):
+                    errors.append(
+                        f"opportunity {oid}: linked_film_ids must be a list of 1-2 unique nonempty strings"
+                    )
+            if isinstance(raw_lfids, list):
+                for fid in raw_lfids:
+                    if fid not in film_ids:
+                        errors.append(f"opportunity {oid}: linked_film_id '{fid}' not found in film_refs.json")
+            elif not opportunities_enabled and raw_lfids is not None:
+                errors.append(f"opportunity {oid}: linked_film_ids must be an array")
+
+    if opportunities_enabled:
+        for cid, spec in cat_map["categories"].items():
+            cnt = cat_counts.get(cid, 0)
+            if not (spec["full_min"] <= cnt <= spec["full_max"]):
+                errors.append(
+                    f"opportunity category {cid}（{spec['label_zh']}）count {cnt} "
+                    f"outside [{spec['full_min']}, {spec['full_max']}]"
+                )
 
     # Matrix tag check
     for section_key in ("theme_rows", "presentation_rows"):
@@ -576,6 +1437,14 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
 
     if films is None:
         return errors
+
+    if opportunities_enabled:
+        default_film_target = {"min": 6, "max": 8} if preset == "full" else {"min": 2, "max": 2}
+        film_target = ((subgenres_cfg.get("presets") or {}).get(preset) or {}).get("film_refs_target") or default_film_target
+        film_min = int(film_target.get("min", default_film_target["min"]))
+        film_max = int(film_target.get("max", default_film_target["max"]))
+        if not (film_min <= len(film_list) <= film_max):
+            errors.append(f"film_refs count {len(film_list)} outside [{film_min}, {film_max}] for preset '{preset}'")
 
     film_sources = films.get("sources", {})
     opp_ids = {c.get("opp_id") for c in opp_cards if c.get("opp_id")}
@@ -592,7 +1461,7 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
             errors.append(f"film {fid}: release_year must be an integer from 1900 to 2100")
         if preset == "pilot" and film.get("anchor_type") == "tag_fact":
             tag_id = _film_tag_id(film)
-            if tag_id not in vocab_ids:
+            if tag_id not in vocab_map:
                 errors.append(f"film {fid}: anchor tag_id '{tag_id}' missing from tagged_corpus")
         elif film.get("linked_opportunity_id") not in opp_ids:
             errors.append(f"film {fid}: linked_opportunity_id '{film.get('linked_opportunity_id')}' missing from opportunities.json")
@@ -630,9 +1499,34 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
     return errors
 
 
+def _classify_matrix_signal(axis: str, track: str | None, merge_count: int, merge_prods: list[dict],
+                            other_cnt: int, other_rev: float, preset: str) -> str:
+    if axis == "theme_primary":
+        if track == "object_operation":
+            return "derivative_ref"
+        if merge_count == 1 and "top10_revenue" in (merge_prods[0].get("roles") or []):
+            return "merge_proven"
+    if merge_count >= 3:
+        return "crowded"
+    if merge_count == 2:
+        return "merge_regular"
+    if merge_count == 0 and other_cnt >= 2 and other_rev >= 20_000_000:
+        return "spillover_gap"
+    if merge_count == 1 and (other_cnt >= 2 or preset == "pilot"):
+        return "low_supply"
+    return "niche_watch"
+
+
 def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
-                          subgenres_cfg: dict, preset: str) -> dict:
+                          subgenres_cfg: dict, preset: str,
+                          blacklist_cfg: dict | None = None) -> dict:
     """Recompute supply from the report roster categories and product revenue."""
+    if blacklist_cfg is None:
+        blacklist_cfg = read(SKILL_ROOT / "configs/tag_blacklist.json")
+    theme_tracks, track_errors = _resolve_theme_tracks(corpus["vocab"], blacklist_cfg)
+    if track_errors:
+        raise ValueError("; ".join(track_errors))
+    sig_map = blacklist_cfg["opportunity_policy"]["matrix_signals"]
     vocab_map = {v["tag_id"]: v for v in corpus["vocab"]}
     prod_map = {str(p["unified_app_id"]): p for p in roster["products"] if p.get("in_report") is True}
     enabled_sgs = subgenres_cfg["presets"][preset]["enabled_subgenres"]
@@ -641,6 +1535,8 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
     pair_counts = defaultdict(list)
 
     tag_hits = defaultdict(lambda: defaultdict(list))
+    seen_tag_sg_uids: set[tuple[str, str, str]] = set()
+    seen_pair_uids: set[tuple[str, str, str]] = set()
     for tp in corpus["products"]:
         uid = str(tp["unified_app_id"])
         rp = prod_map.get(uid)
@@ -648,14 +1544,17 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
             continue
         sg = rp["primary_subgenre"]
         t_primary, t_pres = None, None
-        for t in tp.get("tags", []):
+        for t in _dedup_product_tags(tp.get("tags")):
             tid = t["tag_id"]
-            if t.get("slot") == "theme_primary":
+            if t.get("slot") == "theme_primary" and t_primary is None:
                 t_primary = tid
-            elif t.get("slot") == "presentation":
+            elif t.get("slot") == "presentation" and t_pres is None:
                 t_pres = tid
-            tag_hits[tid][sg].append(rp)
-        if t_primary and t_pres:
+            if (tid, sg, uid) not in seen_tag_sg_uids:
+                seen_tag_sg_uids.add((tid, sg, uid))
+                tag_hits[tid][sg].append(rp)
+        if t_primary and t_pres and (t_primary, t_pres, uid) not in seen_pair_uids:
+            seen_pair_uids.add((t_primary, t_pres, uid))
             pair_counts[(t_primary, t_pres)].append(rp)
 
     for v in corpus["vocab"]:
@@ -664,10 +1563,12 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
             continue
         tid = v["tag_id"]
         cells = {}
+        prods_by_sg = {}
         total_cnt = 0
         other_rev = 0.0
         for sg in enabled_sgs:
-            prods = tag_hits[tid].get(sg, [])
+            prods = sorted(tag_hits[tid].get(sg, []), key=lambda pr: _product_rev_sort_key(pr, market_idx))
+            prods_by_sg[sg] = prods
             rev_sum = 0.0
             for pr in prods:
                 _, rv = market_idx.total_tok("product", pr["entity_id"], "revenue")
@@ -684,18 +1585,13 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
                 "exemplars": [{"unified_app_id": p["unified_app_id"], "app_name": p["app_name"]} for p in prods[:2]],
                 "heat_level": heat,
             }
+        merge_prods = prods_by_sg.get("merge", [])
         merge_count = (cells.get("merge") or {}).get("count", 0)
         other_cnt = total_cnt - merge_count
-        if merge_count >= 3:
-            sig, sig_lbl = "crowded", "供给充足（合成扎堆）"
-        elif merge_count == 0 and other_cnt >= 2 and other_rev >= 20_000_000:
-            sig, sig_lbl = "spillover_gap", "供给不足（合成空白）"
-        elif merge_count == 1 and (other_cnt >= 2 or preset == "pilot"):
-            sig, sig_lbl = "low_supply", "供给不足（合成偏少）"
-        elif merge_count == 2:
-            sig, sig_lbl = "merge_regular", "供给充足（合成常规）"
-        else:
-            sig, sig_lbl = "niche_watch", "需求存疑（样本待观察）"
+        sig = _classify_matrix_signal(
+            axis, theme_tracks.get(tid), merge_count, merge_prods, other_cnt, other_rev, preset
+        )
+        sig_lbl = sig_map[sig]
         rows_by_axis[axis].append({
             "tag_id": tid, "label_zh": v["label_zh"], "total_count": total_cnt,
             "cells": cells, "signal_code": sig, "signal_label": sig_lbl,
@@ -722,7 +1618,7 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
     }
 
 
-def _validate_matrix_cells(matrix: dict, expected: dict) -> None:
+def _validate_matrix_cells(matrix: dict, expected: dict, *, preset: str = "full") -> None:
     tolerance = Decimal("0.01")
     for section in ("theme_rows", "presentation_rows"):
         actual_rows = matrix.get(section) or []
@@ -731,6 +1627,16 @@ def _validate_matrix_cells(matrix: dict, expected: dict) -> None:
             raise ValueError(f"supply_matrix {section}: tag rows missing, extra or duplicated")
         for row in expected[section]:
             tag_id = row["tag_id"]
+            if preset == "full":
+                ext_sig = by_tag[tag_id].get("signal_code")
+                if not isinstance(ext_sig, str) or not ext_sig.strip():
+                    raise ValueError(
+                        f"supply_matrix {section}/{tag_id}: signal_code must be a nonempty string, got {ext_sig!r}"
+                    )
+                if ext_sig != row["signal_code"]:
+                    raise ValueError(
+                        f"supply_matrix {section}/{tag_id}: signal_code {ext_sig!r} != {row['signal_code']!r}"
+                    )
             cells = by_tag[tag_id].get("cells") or {}
             if cells.keys() != row["cells"].keys():
                 raise ValueError(f"supply_matrix {section}/{tag_id}: subgenre cells missing or extra")
@@ -757,10 +1663,19 @@ def _render_tag_pill(tag_id: str, label_zh: str, axis: str, parent_label: str | 
     return f'<a class="tag-pill axis-{esc(axis)}" href="#tag-{esc(tag_id)}" data-tag-id="{esc(tag_id)}">{esc(label_zh)}</a>'
 
 
-def _opportunity_title(card: dict, vocab_map: dict, parent_labels: dict) -> str:
+def _opportunity_title(card: dict, vocab_map: dict, parent_labels: dict,
+                       blacklist_cfg: dict | None = None) -> str:
     title = str(card.get("title") or "").strip()
+    cat_map = _opportunity_category_map(blacklist_cfg)
+    cat_id, _ = _resolve_opportunity_category(card, cat_map)
+    if cat_id == "cross_genre_derivative":
+        return title
     if "›" not in title or "×" in title:
-        theme_vs = [vocab_map[tid] for tid in card["target_tag_ids"] if vocab_map[tid]["axis"] == "theme_primary"]
+        theme_vs = [
+            vocab_map[tid]
+            for tid in (card.get("target_tag_ids") or [])
+            if tid in vocab_map and vocab_map[tid].get("axis") == "theme_primary"
+        ]
         if theme_vs:
             labels = []
             for tag in theme_vs:
@@ -770,9 +1685,10 @@ def _opportunity_title(card: dict, vocab_map: dict, parent_labels: dict) -> str:
     return title
 
 
-def _render_opportunity_labels(card: dict, vocab_map: dict, parent_labels: dict) -> tuple[str, str, str]:
+def _render_opportunity_labels(card: dict, vocab_map: dict, parent_labels: dict,
+                               blacklist_cfg: dict | None = None) -> tuple[str, str, str]:
     target_tags = [vocab_map[tid] for tid in card["target_tag_ids"]]
-    title = _opportunity_title(card, vocab_map, parent_labels)
+    title = _opportunity_title(card, vocab_map, parent_labels, blacklist_cfg)
     raw_rec = card.get("recommended_presentation")
     presentation = raw_rec.strip() if isinstance(raw_rec, str) else ""
     term = vocab_map.get(presentation)
@@ -831,6 +1747,9 @@ def cmd_build(args) -> int:
     preset_cfg = subgenres_cfg["presets"][preset]
     script_mode = args.script_mode or preset_cfg["html_script_mode"]
     enable_film_refs = run_state.get("enable_film_refs", preset_cfg["enable_film_refs"])
+    enabled_sgs = list(preset_cfg["enabled_subgenres"])
+    win = run_state["window"]
+    win_months = _window_months_from(run_state)
 
     data_dir = out_dir / "research/data"
     gaps = _load_gap_register(data_dir)
@@ -860,12 +1779,11 @@ def cmd_build(args) -> int:
     bundle = strip_internal_keys(read(bundle_path)) if bundle_path.is_file() else {"products": [], "sources": {}}
 
     midx = MarketIndex(market_res)
-    expected = _build_default_matrix(roster, corpus, midx, subgenres_cfg, preset)
+    expected = _build_default_matrix(roster, corpus, midx, subgenres_cfg, preset, blacklist_cfg)
     if matrix_path.is_file():
         matrix = strip_internal_keys(read(matrix_path))
-        _validate_matrix_cells(matrix, expected)
-    else:
-        matrix = expected
+        _validate_matrix_cells(matrix, expected, preset=preset)
+    matrix = expected
     matrix_signals = {
         row["tag_id"]: (row["signal_code"], row["signal_label"])
         for section in ("theme_rows", "presentation_rows")
@@ -873,7 +1791,12 @@ def cmd_build(args) -> int:
     }
 
     v_errors = validate_stage3_inputs(roster, corpus, matrix, opps, films, workspace_cfg,
-                                      preset=preset, subgenres=subgenres_cfg["subgenres"])
+                                      preset=preset, subgenres=subgenres_cfg["subgenres"],
+                                      blacklist_cfg=blacklist_cfg,
+                                      opportunities_enabled=opportunities_enabled,
+                                      market_res=market_res,
+                                      subgenres_cfg=subgenres_cfg,
+                                      win_months=win_months)
     if v_errors:
         raise ValueError("stage3 validation failed: " + "; ".join(v_errors))
 
@@ -901,18 +1824,36 @@ def cmd_build(args) -> int:
     charts_manifest = {}
     charts_dir = out_dir / "research/charts"
     if charts_dir.is_dir():
+        all_sg_ids = set(subgenres_cfg["subgenres"])
+        enabled_sg_set = set(enabled_sgs)
+        dual_entity_by_cid = {"macro_dual_axis": "macro_casual", **{f"{sg}_dual_axis": sg for sg in all_sg_ids}}
+        rank_sg_by_cid = {f"subgenre_{sg}_rank": sg for sg in all_sg_ids}
+        has_any_spec = any(charts_dir.glob("*_spec.json"))
+        monthly_rows = _market_monthly_records(market_res)
+        eff_chart_months = win_months or _window_months_from(run_state, market_res, roster)
         for meta_file in sorted(charts_dir.glob("*.json")):
             if meta_file.name.endswith("_spec.json"):
                 continue
             cmeta = read(meta_file)
             cid = cmeta.get("id")
             svg_file = meta_file.with_suffix(".svg")
-            if cid and svg_file.is_file() and cmeta.get("status") == "available":
-                charts_manifest[cid] = {
-                    "file": f"charts/{svg_file.name}",
-                    "metadata": f"charts/{meta_file.name}",
-                    "result": "market",
-                }
+            if not (cid and svg_file.is_file() and cmeta.get("status") == "available"):
+                continue
+            chart_sg = dual_entity_by_cid.get(cid) if cid != "macro_dual_axis" else None
+            if chart_sg is None:
+                chart_sg = rank_sg_by_cid.get(cid)
+            if chart_sg is not None and chart_sg not in enabled_sg_set:
+                continue
+            if has_any_spec and not (charts_dir / f"{cid}_spec.json").is_file():
+                continue
+            if monthly_rows and cid in dual_entity_by_cid:
+                if _category_missing_months(monthly_rows, dual_entity_by_cid[cid], eff_chart_months):
+                    continue
+            charts_manifest[cid] = {
+                "file": f"charts/{svg_file.name}",
+                "metadata": f"charts/{meta_file.name}",
+                "result": "market",
+            }
 
     assets_manifest = {}
     for p in roster["products"]:
@@ -950,26 +1891,24 @@ def cmd_build(args) -> int:
     all_prod_by_uid = {str(p["unified_app_id"]): p for p in roster["products"]}
     prod_by_uid = {uid: p for uid, p in all_prod_by_uid.items() if p.get("in_report") is True}
     pool_hit_counts = defaultdict(int)
+    seen_pool_hits: set[tuple[str, str]] = set()
     for tp in corpus["products"]:
         uid = str(tp["unified_app_id"])
         if uid not in all_prod_by_uid:
             continue
-        for tag in tp.get("tags") or []:
-            pool_hit_counts[tag["tag_id"]] += 1
+        for tag in _dedup_product_tags(tp.get("tags")):
+            tid = tag["tag_id"]
+            if (tid, uid) not in seen_pool_hits:
+                seen_pool_hits.add((tid, uid))
+                pool_hit_counts[tid] += 1
     screenshot_evidence = {uid: _gameplay_evidence(tag_prod_map[uid]) for uid in prod_by_uid}
-    enabled_sgs = list(preset_cfg["enabled_subgenres"])
     all_sgs = sorted(subgenres_cfg["subgenres"],
                      key=lambda s: int(subgenres_cfg["subgenres"][s].get("display_order", 99)))
     comparison_names = {
         sg_id: subgenres_cfg["subgenres"][sg_id]["display_name"]
         for sg_id in all_sgs
     }
-    opportunity_labels = {
-        "呈现差异": "画风差异",
-        "融合升级": "玩法融合",
-        "外溢空白": "合成空白",
-        "新品验证窗口": "已有新品验证",
-    }
+    opp_cat_map = _opportunity_category_map(blacklist_cfg)
     main_card_roles = {"top10_revenue", "download_supplement", "whitelist_exception"}
     # 链接判据：目标卡片存在才出 <a href="#…">，否则按纯文本渲染产品名。
     # 产品卡只在主榜卡角色且所属品类已启用时渲染；新品卡只为 is_new_release 渲染；
@@ -992,7 +1931,6 @@ def cmd_build(args) -> int:
         return f'<span{attrs}>{text}</span>'
 
     ref_sgs = list(preset_cfg["market_overview_reference_subgenres"])
-    win = run_state["window"]
     release_window = run_state.get("new_release_window") or roster.get("new_release_window") or {}
     release_start, release_end = release_window.get("start"), release_window.get("end")
     release_window_html = ""
@@ -1010,7 +1948,7 @@ def cmd_build(args) -> int:
 
     def _render_product_tag_pills(product: dict) -> str:
         pills = []
-        for tag in product["tags"]:
+        for tag in _dedup_product_tags(product.get("tags")):
             tag_id, axis = tag["tag_id"], tag["slot"]
             entry = vocab_map[tag_id]
             parent_label = parent_labels.get(entry.get("parent_domain")) if axis == "theme_primary" else None
@@ -1026,7 +1964,7 @@ def cmd_build(args) -> int:
         return '<div class="icon-placeholder">无图标</div>'
 
     def _product_card_attrs(product: dict, tagged: dict, revenue: float | None) -> str:
-        tag_ids = ",".join(tag["tag_id"] for tag in tagged["tags"])
+        tag_ids = ",".join(dict.fromkeys(tag["tag_id"] for tag in _dedup_product_tags(tagged.get("tags"))))
         rev_label = f"${revenue / 1_000_000:.1f}M" if revenue is not None else "—"
         return (
             f'data-uid="{esc(product["unified_app_id"])}" data-tags="{esc(tag_ids)}" '
@@ -1052,7 +1990,7 @@ def cmd_build(args) -> int:
         tags = "".join(
             f'<li><strong>{esc(vocab_map[tag["tag_id"]]["label_zh"])}</strong>'
             f'（{esc(tag["evidence_type"])}）：{evidence_line(tag)}</li>'
-            for tag in tagged["tags"]
+            for tag in _dedup_product_tags(tagged.get("tags"))
         )
         narrative = "".join(
             f'<li>{esc(item["evidence_type"])}：{evidence_line(item)}</li>'
@@ -1138,11 +2076,14 @@ def cmd_build(args) -> int:
 
     opp_summary_cards = []
     for c in opps["cards"]:
-        title_html, presentation_line, pills = _render_opportunity_labels(c, vocab_map, parent_labels)
-        opp_type = c["opportunity_type"]
+        title_html, presentation_line, pills = _render_opportunity_labels(c, vocab_map, parent_labels, blacklist_cfg)
+        cat_id, cat_label = _resolve_opportunity_category(c, opp_cat_map)
+        if cat_id is None:
+            cat_id = str(c.get("opportunity_type") or "unknown").strip()
+            cat_label = cat_id
         opp_summary_cards.append(
             f'<article class="opp-mini-card">'
-            f'<div class="opp-mini-head"><span class="badge badge-opp">{esc(opportunity_labels.get(opp_type, opp_type))}</span>'
+            f'<div class="opp-mini-head"><span class="badge badge-opp badge-opp-{esc(cat_id)}">{esc(cat_label)}</span>'
             f'<a class="opp-jump" href="#opp-{esc(c["opp_id"])}">查看详情 →</a></div>'
             f'{title_html}{presentation_line}'
             f'<div class="pill-row">{pills}</div>'
@@ -1425,6 +2366,104 @@ def cmd_build(args) -> int:
 </section>"""
 
     # Section 2: Supply-Gap Matrix & Opportunity Detail Cards
+    sig_map = blacklist_cfg["opportunity_policy"]["matrix_signals"]
+    vs_policy = blacklist_cfg.get("venue_skin_policy") or {}
+    vs_field = str(vs_policy.get("field_name") or "venue_skin")
+    vs_label = str(vs_policy.get("display_label_zh") or "具体包装")
+    legacy_domain_map = blacklist_cfg.get("legacy_domain_id_map") or {}
+    matrix_cols = 1 + len(all_sgs) + int(opportunities_enabled)
+
+    report_cell_prods = defaultdict(list)
+    waist_cell_prods = defaultdict(list)
+    seen_report_cell_uids: set[tuple[str, str, str]] = set()
+    seen_waist_cell_uids: set[tuple[str, str, str]] = set()
+    for tp in corpus["products"]:
+        uid = str(tp["unified_app_id"])
+        rp = all_prod_by_uid.get(uid)
+        if not rp:
+            continue
+        sg = rp["primary_subgenre"]
+        if rp.get("in_report") is True:
+            target_map, seen_set = report_cell_prods, seen_report_cell_uids
+        elif rp.get("in_report") is False:
+            target_map, seen_set = waist_cell_prods, seen_waist_cell_uids
+        else:
+            continue
+        for t in _dedup_product_tags(tp.get("tags")):
+            tid = t["tag_id"]
+            if (tid, sg, uid) not in seen_set:
+                seen_set.add((tid, sg, uid))
+                target_map[(tid, sg)].append(rp)
+    for key in report_cell_prods:
+        report_cell_prods[key].sort(key=lambda pr: _product_rev_sort_key(pr, midx))
+    for key in waist_cell_prods:
+        waist_cell_prods[key].sort(
+            key=lambda p: (p.get("subgenre_rank") if p.get("subgenre_rank") is not None else 9999, str(p["unified_app_id"]))
+        )
+
+    def _report_role_badge(product: dict) -> str:
+        roles = product.get("roles") or []
+        if "top10_revenue" in roles:
+            return f"主榜 #{product['subgenre_rank']}" if product.get("subgenre_rank") is not None else "主榜"
+        if product.get("is_new_release") or "new_release" in roles:
+            return f"新品 #{product['new_release_rank']}" if product.get("new_release_rank") is not None else "新品"
+        if "whitelist_exception" in roles:
+            return "白名单特例"
+        if "download_supplement" in roles:
+            return "下载增补"
+        return f"#{product['subgenre_rank']}" if product.get("subgenre_rank") is not None else "报告样本"
+
+    def _orth_axis_label(tp: dict, current_axis: str) -> str:
+        other_axis = "presentation" if current_axis == "theme_primary" else "theme_primary"
+        for t in tp.get("tags") or []:
+            other_tid = t.get("tag_id")
+            slot = t.get("slot") or (vocab_map.get(other_tid) or {}).get("axis")
+            if slot == other_axis:
+                entry = vocab_map.get(other_tid)
+                return entry["label_zh"] if entry else str(other_tid or "—")
+        return "—"
+
+    def _narrative_summary(tp: dict) -> str:
+        intensity = str(tp.get("narrative_intensity") or "").strip()
+        motif = str(tp.get("narrative_motif") or "").strip()
+        if intensity and motif:
+            return f"{intensity} · {motif}"
+        return intensity or motif or "—"
+
+    def _render_cell_detail_item(product: dict, current_axis: str, *, is_waist: bool) -> str:
+        uid = str(product["unified_app_id"])
+        tp = tag_prod_map.get(uid) or {}
+        vs_val = str(tp.get(vs_field) or "").strip() or "—"
+        orth_label = _orth_axis_label(tp, current_axis)
+        narrative_text = _narrative_summary(tp)
+        if is_waist:
+            w_rank = product.get("subgenre_rank")
+            rank_badge = f"腰部 #{w_rank}" if w_rank is not None else "腰部"
+            head_parts = (
+                f'<span class="rank-badge">{esc(rank_badge)}</span> '
+                f'<span class="cd-waist-name">{esc(product["app_name"])}</span>'
+            )
+        else:
+            rank_badge = _report_role_badge(product)
+            pub = _publisher_name(product)
+            pub_html = f' <span class="cd-pub">{pub}</span>' if pub else ""
+            rev_tok = midx.total_tok("product", product["entity_id"], "revenue", digits=2, divisor=1_000_000, suffix="M USD")[0]
+            head_parts = (
+                f'<span class="rank-badge">{esc(rank_badge)}</span> '
+                f'{_product_link(product)}{pub_html} '
+                f'<span class="cd-rev">{rev_tok}</span>'
+            )
+        return (
+            f'<li>'
+            f'<div class="cd-item-main">{head_parts}</div>'
+            f'<div class="cd-item-meta">'
+            f'<span class="cd-venue-skin"><small>{esc(vs_label)}</small>{esc(vs_val)}</span>'
+            f'<span class="cd-orth-tag">{esc(orth_label)}</span>'
+            f'<span class="cd-narrative">{esc(narrative_text)}</span>'
+            f'</div>'
+            f'</li>'
+        )
+
     def _render_matrix_exemplar(exemplar: dict, *, prefer_new: bool = False) -> str:
         product = all_prod_by_uid.get(str(exemplar.get("unified_app_id")))
         name = product["app_name"] if product else exemplar.get("app_name", "")
@@ -1436,32 +2475,97 @@ def cmd_build(args) -> int:
         out = []
         for r in rows:
             tid = r["tag_id"]
+            tag_entry = vocab_map[tid]
+            axis = tag_entry["axis"]
+            tag_label_zh = r.get("label_zh") or tag_entry["label_zh"]
+            if axis == "theme_primary":
+                pd_raw = tag_entry.get("parent_domain")
+                pd_norm = legacy_domain_map.get(pd_raw, pd_raw) if isinstance(pd_raw, str) else pd_raw
+                parent_lbl = parent_labels.get(pd_norm)
+                full_tag_label = f"{parent_lbl} › {tag_label_zh}" if parent_lbl else tag_label_zh
+            else:
+                full_tag_label = tag_label_zh
             report_hits = sum(int(((r.get("cells") or {}).get(sg) or {}).get("count", 0)) for sg in enabled_sgs)
             pool_hits = pool_hit_counts.get(tid, 0)
-            label_html = _render_tag_pill(tid, r.get("label_zh") or vocab_map[tid]["label_zh"], vocab_map[tid]["axis"])
+            label_html = _render_tag_pill(tid, tag_label_zh, axis)
             if not report_hits and pool_hits:
                 label_html += f' <span class="badge badge-muted">仅腰部发现（发现池 {pool_hits} 款）</span>'
             tds = [f'<td>{label_html}</td>']
+            detail_rows = []
             for sg_id in all_sgs:
                 if sg_id not in enabled_sgs:
-                    tds.append('<td class="heat-missing missing" data-status="missing">待全量</td>')
+                    tds.append('<td class="heat-missing missing" data-status="missing">待四品类全量扩充</td>')
                     continue
                 c = (r.get("cells") or {}).get(sg_id) or {"count": 0, "revenue_6m_usd": 0, "exemplars": [], "heat_level": "absent"}
                 cnt = int(c.get("count", 0))
                 rev_m = float(c.get("revenue_6m_usd", 0)) / 1_000_000
-                ex_links = "、".join(_render_matrix_exemplar(ex) for ex in (c.get("exemplars") or [])[:2])
-                cell_body = "—" if cnt == 0 else f"<strong>{cnt}款</strong> · ${rev_m:.1f}M<br><small>{ex_links}</small>"
-                tds.append(f'<td class="heat-{esc(c.get("heat_level","absent"))}">{cell_body}</td>')
+                cell_prods = report_cell_prods.get((tid, sg_id), [])
+                waist_prods = waist_cell_prods.get((tid, sg_id), [])
+                w_cnt = len(waist_prods)
+                if cnt > 0:
+                    if len(cell_prods) != cnt:
+                        raise ValueError(f"matrix cell {tid}/{sg_id}: detail count {len(cell_prods)} != {cnt}")
+                    rev_sum = Decimal("0")
+                    for cp in cell_prods:
+                        _, cp_rv = midx.total_tok("product", cp["entity_id"], "revenue")
+                        if cp_rv is not None:
+                            rev_sum += Decimal(str(cp_rv))
+                    expected_rev = Decimal(str(c.get("revenue_6m_usd", 0)))
+                    if abs(rev_sum - expected_rev) > Decimal("0.01"):
+                        raise ValueError(f"matrix cell {tid}/{sg_id}: detail revenue {rev_sum} != {expected_rev}")
+                detail_id = f"cd-{tid}--{sg_id}"
+                if cnt == 0 and w_cnt == 0:
+                    tds.append('<td class="heat-absent">—</td>')
+                elif cnt == 0 and w_cnt > 0:
+                    tds.append(
+                        f'<td class="heat-absent"><span class="waist-only-summary">— '
+                        f'<a class="cell-drill is-waist-only" href="#{esc(detail_id)}" aria-controls="{esc(detail_id)}">'
+                        f'腰部 {w_cnt} <span class="drill-arrow" aria-hidden="true">▾</span></a></span></td>'
+                    )
+                else:
+                    ex_links = "、".join(_render_matrix_exemplar(ex) for ex in (c.get("exemplars") or [])[:2])
+                    tds.append(
+                        f'<td class="heat-{esc(c.get("heat_level","absent"))}">'
+                        f'<span class="cell-summary"><a class="cell-drill" href="#{esc(detail_id)}" aria-controls="{esc(detail_id)}">'
+                        f'{cnt} 款 <span class="drill-arrow" aria-hidden="true">▾</span></a> · ${rev_m:.1f}M</span>'
+                        f'<br><small class="cell-exemplars">{ex_links}</small></td>'
+                    )
+                if cnt > 0 or w_cnt > 0:
+                    waist_meta = f" · 腰部参照 {w_cnt} 款" if w_cnt else ""
+                    report_list_html = (
+                        '<ul class="cd-list">'
+                        + "".join(_render_cell_detail_item(cp, axis, is_waist=False) for cp in cell_prods)
+                        + "</ul>"
+                        if cnt > 0 else ""
+                    )
+                    waist_block_html = (
+                        '<div class="cd-waist-block">'
+                        f'<p class="cd-waist-title">发现池腰部参照 {w_cnt} 款（不计入本格款数与收入）</p>'
+                        '<ul class="cd-list is-waist">'
+                        + "".join(_render_cell_detail_item(wp, axis, is_waist=True) for wp in waist_prods)
+                        + "</ul></div>"
+                        if w_cnt > 0 else ""
+                    )
+                    detail_rows.append(
+                        f'<tr id="{esc(detail_id)}" class="cell-detail">'
+                        f'<td colspan="{matrix_cols}" class="cell-detail-td"><div class="cd-inner">'
+                        f'<div class="cd-head"><div><strong class="cd-title">{esc(full_tag_label)} × {esc(comparison_names[sg_id])}</strong> '
+                        f'<span class="cd-meta">报告名单 {cnt} 款 · ${rev_m:.1f}M{waist_meta}</span></div>'
+                        f'<a class="cd-close" href="#mx-r-{esc(tid)}">收起</a></div>'
+                        f'{report_list_html}{waist_block_html}'
+                        f'</div></td></tr>'
+                    )
             if with_signal:
                 signal_code, signal_label = matrix_signals[tid]
-                if not report_hits and pool_hits:
-                    signal_code, signal_label = "niche_watch", "需求存疑（样本待观察）"
+                if signal_code != "derivative_ref" and not report_hits and pool_hits:
+                    signal_code, signal_label = "niche_watch", sig_map["niche_watch"]
                 main, opening, sub = signal_label.partition("（")
                 signal_html = esc(main)
                 if opening:
                     signal_html = f'<span class="sig-main">{signal_html}</span><span class="sig-sub">{esc(opening + sub)}</span>'
                 tds.append(f'<td><span class="signal-badge sig-{esc(signal_code)}">{signal_html}</span></td>')
-            out.append("<tr>" + "".join(tds) + "</tr>")
+            out.append(f'<tr id="mx-r-{esc(tid)}" class="matrix-row">' + "".join(tds) + "</tr>")
+            out.extend(detail_rows)
         return "".join(out)
 
     pair_rows = []
@@ -1476,7 +2580,11 @@ def cmd_build(args) -> int:
     film_titles = {f["film_id"]: f["title_zh"] for f in films["films"]} if films is not None else {}
     opp_detail_cards = []
     for c in opps["cards"]:
-        title_html, presentation_line, pills = _render_opportunity_labels(c, vocab_map, parent_labels)
+        title_html, presentation_line, pills = _render_opportunity_labels(c, vocab_map, parent_labels, blacklist_cfg)
+        cat_id, cat_label = _resolve_opportunity_category(c, opp_cat_map)
+        if cat_id is None:
+            cat_id = str(c.get("opportunity_type") or "unknown").strip()
+            cat_label = cat_id
         mref_html = []
         for mr in (c["supply_gap_metrics"].get("metric_refs") or []):
             tok = metric_token(mr["json_pointer"], mr.get("match", {}), digits=mr.get("digits", 2),
@@ -1500,8 +2608,40 @@ def cmd_build(args) -> int:
         benchmark_row = f'<p><strong>标杆产品</strong>：{benchmark_links}</p>' if benchmark_links else ""
         new_links = "、".join(_render_matrix_exemplar(ref, prefer_new=True) for ref in new_refs)
         new_suffix = f" {new_links}" if new_links else ""
+        derived_space_html = ""
+        if cat_id == "cross_genre_derivative":
+            derived_space = str(c.get("derived_merge_space") or "").strip()
+            if derived_space:
+                derived_space_html = f'<p class="opp-space-line"><strong>衍生二合空间命题</strong>：{esc(derived_space)}</p>'
         fit_li = "".join(f'<li>{esc(x)}</li>' for x in _merge_fit_conditions(c))
-        cost_li = "".join(f'<li>{esc(x)}</li>' for x in c["counterexamples_and_costs"])
+        order_carrier = str(c.get("order_carrier") or "").strip()
+        order_carrier_block = (
+            f'<div><strong>订单载体设想</strong><p>{esc(order_carrier)}</p></div>'
+            if order_carrier else ""
+        )
+        waist_ce_items = []
+        for ce in (c.get("merge_waist_counterexamples") or []):
+            if not isinstance(ce, dict):
+                continue
+            ce_uid = str(ce.get("unified_app_id") or "").strip()
+            ce_prod = all_prod_by_uid.get(ce_uid) if ce_uid else None
+            if ce_prod is not None:
+                ce_name_html = _product_link(ce_prod)
+            else:
+                ce_name_html = esc(str(ce.get("app_name") or ce_uid or "未登记产品").strip())
+            ce_note = str(ce.get("note") or "").strip()
+            waist_ce_items.append(f'<li>{ce_name_html}：{esc(ce_note)}</li>')
+        waist_ce_li = "".join(waist_ce_items)
+        cost_li = "".join(f'<li>{esc(x)}</li>' for x in (c.get("counterexamples_and_costs") or []))
+        aud_raw = c.get("audience_fit_questions")
+        if isinstance(aud_raw, list):
+            aud_items = [str(x).strip() for x in aud_raw if isinstance(x, str) and x.strip()]
+        elif isinstance(aud_raw, str) and aud_raw.strip():
+            aud_items = [aud_raw.strip()]
+        else:
+            aud_items = []
+        aud_li = "".join(f'<li>{esc(x)}</li>' for x in aud_items)
+        aud_block = f'<div><strong>欧美 35+ 女性受众契合疑问</strong><ul>{aud_li}</ul></div>' if aud_li else ""
         act_li = "".join(f'<li>{esc(x)}</li>' for x in c["min_validation_actions"])
         angles = c.get("research_angles")
         angles_block = ""
@@ -1515,55 +2655,66 @@ def cmd_build(args) -> int:
                 for fid in c["linked_film_ids"]
             )
             film_row = f'<div class="film-link-row">{film_links}</div>'
-        opp_type = c["opportunity_type"]
         opp_detail_cards.append(
             f'<article id="opp-{esc(c["opp_id"])}" class="opp-detail-card">'
-            f'<div class="opp-detail-head"><span class="badge badge-opp">{esc(opportunity_labels.get(opp_type, opp_type))}</span>'
+            f'<div class="opp-detail-head"><span class="badge badge-opp badge-opp-{esc(cat_id)}">{esc(cat_label)}</span>'
             f'{category_badges}{title_html}</div>'
             f'{presentation_line}'
             f'<div class="pill-row">{pills}</div>'
+            f'{derived_space_html}'
             f'<p>{esc(c["supply_gap_metrics"].get("benchmark_summary",""))}</p>'
             f'{benchmark_row}'
             + (f'<ul class="metric-ref-list">{"".join(mref_html)}</ul>' if mref_html else "")
             + f'<p class="nr-val"><strong>近一年新品表现</strong>：{esc(nr.get("note",""))}{new_suffix}</p>'
             f'<details class="card-details"><summary>适配要点、主要风险与前置验证</summary>'
             f'<div class="opp-cols"><div><strong>合成适配要点</strong><ul>{fit_li}</ul></div>'
-            f'<div><strong>主要风险与成本</strong><ul>{cost_li}</ul></div>'
+            f'{order_carrier_block}'
+            f'<div><strong>合成腰部试水反例与主要风险</strong><ul>{waist_ce_li}{cost_li}</ul></div>'
+            f'{aud_block}'
             f'<div><strong>立项前验证建议</strong><ol>{act_li}</ol></div>{angles_block}</div>'
             f'{film_row}</details></article>'
         )
 
     matrix_note = "（试点模式展示合成供给密度，其余三品类待全量扩充）" if preset == "pilot" else ""
     if preset == "pilot":
-        matrix_sample = f'本矩阵的 {len(prod_by_uid)} 款样本为合成单品类冻结样本，覆盖主榜前 10、下载增补位与近一年新品的并集。'
+        matrix_sample = (
+            f"本矩阵的 {len(prod_by_uid)} 款样本为合成单品类冻结样本，覆盖主榜前 10、下载增补位与近一年新品的并集，"
+            "点击单元格内「N 款 ▾」胶囊可在行下展开产品明细（含具体包装、另一主轴与叙事信息）。"
+        )
     else:
         matrix_sample = (
             f"本矩阵以 {len(roster['products'])} 款标签发现池收敛词表，本表的 {len(prod_by_uid)} 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，"
-            "各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，"
-            "仅在发现池命中、报告名单零命中的词条保留观察行，四格标 —、旁注「仅腰部发现」且状态锁定「需求存疑（样本待观察）」；"
+            "各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，点击单元格内「N 款 ▾」或「腰部 N ▾」胶囊可在行下展开多格并行对照，查看具体包装与发现池腰部参照（腰部产品不计入供给款数与净收入）；"
+            "仅在发现池命中、报告名单零命中的词条保留观察行并旁注「仅腰部发现」，业态空间轨状态锁定「需求存疑（样本待观察）」，对象操作轨维持「仅作衍生参考」；"
             "「供给不足（合成空白）」仅表示报告名单内无对应产品，不代表市场腰部无供给。"
         )
         matrix_sample += comparison_scope_note
     subgenre_th = "".join(f'<th>{esc(comparison_names[s])}</th>' for s in all_sgs)
     signal_th = '<th>合成供给状态</th>' if opportunities_enabled else ""
     matrix_signal_note = (
-        '<p class="muted matrix-signal-note">合成供给状态判据（仅按报告名单核算）：'
-        '<strong>供给不足（合成空白）</strong>指合成 0 款，其余三类合计至少 2 款且近 6 个月 ST 净收入合计至少 2,000 万美元；'
-        '<strong>供给不足（合成偏少）</strong>指合成 1 款且其余三类合计至少 2 款；'
+        '<p class="muted matrix-signal-note">合成供给状态判据（仅按报告名单核算，主题材按业态空间轨与对象操作轨分别判级）：'
+        '<strong>仅作衍生参考</strong>指对象操作轨主题材（不论合成或他类命中多少），作为跨品类机制与体验参照不直接判作空白；'
+        '<strong>供给不足（合成空白）</strong>指业态空间轨合成 0 款，其余三类合计至少 2 款且近 6 个月 ST 净收入合计至少 2,000 万美元；'
+        '<strong>供给不足（合成偏少）</strong>指业态空间轨合成 1 款（非主榜前 10 单品）且其余三类合计至少 2 款；'
+        '<strong>供给充足</strong>指业态空间轨合成仅命中 1 款且该单品已入合成主榜前 10（合成主榜前 10 单品验证）；'
         '<strong>供给充足（合成常规／合成扎堆）</strong>分别指合成命中 2 款、3 款及以上；'
-        '<strong>需求存疑（样本待观察）</strong>指未达上述他类验证门槛（含仅腰部发现观察行），'
-        '他类尚未跑通，不直接作蓝海推荐。</p>'
+        '<strong>需求存疑（样本待观察）</strong>指业态空间轨未达上述验证门槛（含仅腰部发现观察行），'
+        '他类尚未跑通，不直接作蓝海推荐。'
+        '呈现轴仅按报告名单适用后五档（供给充足〔合成扎堆／合成常规〕、供给不足〔合成空白／合成偏少〕、需求存疑〔样本待观察〕），不套用「仅作衍生参考」与单品「供给充足」。</p>'
     ) if opportunities_enabled else ""
-    matrix_cols = 1 + len(all_sgs) + int(opportunities_enabled)
     theme_groups = defaultdict(list)
-    legacy_domain_map = blacklist_cfg.get("legacy_domain_id_map") or {}
     for row in matrix.get("theme_rows", []):
         pd = vocab_map[row["tag_id"]].get("parent_domain")
         pd = legacy_domain_map.get(pd, pd) if isinstance(pd, str) else pd
         theme_groups[pd].append(row)
 
+    domain_order = [d["id"] for d in blacklist_cfg["primary_domains"]]
+    ordered_domains = [*domain_order, *(pd for pd in theme_groups if pd not in domain_order)]
     theme_parts = []
-    for parent_domain, rows in theme_groups.items():
+    for parent_domain in ordered_domains:
+        rows = theme_groups.get(parent_domain)
+        if not rows:
+            continue
         if parent_domain in parent_labels:
             theme_parts.append(
                 f'<tr class="group-divider"><td colspan="{matrix_cols}">{esc(parent_labels[parent_domain])}</td></tr>'
@@ -1579,7 +2730,7 @@ def cmd_build(args) -> int:
   <h2>2. 标签分布矩阵与立项方向</h2>
   <h3 class="subsec-title">2.1 跨品类标签供给矩阵</h3>
   <p class="muted">按主题材与呈现两段展示各品类覆盖度与 6 个月 ST 净收入合计{esc(matrix_note)}。</p>
-  <div class="table-wrap">
+  <div class="table-wrap matrix-wrap">
     <table class="data-table matrix-table">
       <thead><tr><th>标签</th>{subgenre_th}{signal_th}</tr></thead>
       <tbody>
@@ -1604,7 +2755,7 @@ def cmd_build(args) -> int:
     # Section 5: Film Narrative References
     sec5_html = ""
     if films is not None:
-        opp_title_map = {c["opp_id"]: _opportunity_title(c, vocab_map, parent_labels) for c in opps["cards"]}
+        opp_title_map = {c["opp_id"]: _opportunity_title(c, vocab_map, parent_labels, blacklist_cfg) for c in opps["cards"]}
         film_cards = []
         for f in films["films"]:
             if preset == "pilot" and f.get("anchor_type") == "tag_fact":
@@ -1639,13 +2790,17 @@ def cmd_build(args) -> int:
 
     # Section 6: Controlled Vocabulary, Blind QC & Statistical Scope Appendix
     tag_to_prods = defaultdict(list)
+    seen_tag_prod_uids: set[tuple[str, str]] = set()
     for tp in corpus["products"]:
         uid = str(tp["unified_app_id"])
         rp = prod_by_uid.get(uid)
         if not rp:
             continue
-        for t in tp["tags"]:
-            tag_to_prods[t["tag_id"]].append(rp)
+        for t in _dedup_product_tags(tp.get("tags")):
+            tid = t["tag_id"]
+            if (tid, uid) not in seen_tag_prod_uids:
+                seen_tag_prod_uids.add((tid, uid))
+                tag_to_prods[tid].append(rp)
 
     def _format_vocab_examples(examples) -> str:
         if not isinstance(examples, list):
@@ -1764,15 +2919,61 @@ def cmd_build(args) -> int:
         f'<div class="sub-block"><strong>各轴易混词对</strong><ul>{"".join(collision_items)}</ul></div>'
         if collision_items else '<p class="muted">无易混词对记录。</p>'
     )
-    adj_rows = "".join(
-        f'<li><strong>{esc(a["app_name"])}</strong>：{esc(a["note"])}</li>'
-        for a in (corpus.get("adjudications") or [])
-    )
+    comp_by_uid = {}
+    comp_by_name_list: dict[str, list[dict]] = defaultdict(list)
+    for c in (qc_sum.get("comparisons") or []):
+        if not isinstance(c, dict):
+            continue
+        cuid = c.get("unified_app_id")
+        if cuid is not None and str(cuid).strip():
+            comp_by_uid[str(cuid).strip()] = c
+        cname = c.get("app_name")
+        if isinstance(cname, str) and cname.strip():
+            comp_by_name_list[cname.strip()].append(c)
+    comp_by_name = {
+        name: items[0]
+        for name, items in comp_by_name_list.items()
+        if len(items) == 1
+    }
+    adj_items = []
+    for a in (corpus.get("adjudications") or []):
+        if not isinstance(a, dict):
+            continue
+        uid_val = a.get("unified_app_id")
+        uid_str = str(uid_val).strip() if uid_val is not None and str(uid_val).strip() else ""
+        aname = str(a.get("app_name") or "").strip()
+        if uid_str:
+            comp = comp_by_uid.get(uid_str)
+        elif aname:
+            comp = comp_by_name.get(aname)
+        else:
+            comp = None
+        app_display = (
+            aname
+            or (all_prod_by_uid.get(uid_str, {}).get("app_name") if uid_str else "")
+            or (comp.get("app_name") if isinstance(comp, dict) else "")
+            or "未登记产品"
+        )
+        note_text = str(a.get("note") or "")
+        while True:
+            stripped = _FACT_PREFIX_BLOCK_RE.sub("", note_text, count=1)
+            if stripped == note_text:
+                break
+            note_text = stripped
+        note_text = note_text.lstrip()
+        prefix = _adjudication_fact_prefix(comp, vocab_map)
+        if prefix:
+            note_text = f"{prefix}{note_text}"
+        adj_items.append(f'<li><strong>{esc(app_display)}</strong>：{esc(note_text)}</li>')
+    adj_rows = "".join(adj_items)
     gap_table = '<p class="muted">无登记缺口</p>'
     if gaps:
         gap_headers = "".join(f"<th>{label}</th>" for _, label in GAP_COLUMNS)
         gap_rows = "".join(
-            "<tr>" + "".join(f"<td>{_gap_cell(gap.get(field))}</td>" for field, _ in GAP_COLUMNS) + "</tr>"
+            "<tr>" + "".join(
+                f"<td>{_resolve_gap_cell(gap, field, all_prod_by_uid, comparison_names)}</td>"
+                for field, _ in GAP_COLUMNS
+            ) + "</tr>"
             for gap in gaps
         )
         gap_table = (f'<div class="table-wrap"><table class="data-table"><thead><tr>{gap_headers}</tr></thead>'

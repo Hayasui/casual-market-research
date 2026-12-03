@@ -30,6 +30,27 @@ INTENSITY_AXIS = "narrative_intensity"
 OFFICIAL_MORPHEMES = ("复建", "复耕", "选装", "物业", "镇区", "影都", "复苏", "矩阵", "体系")
 COMPOUND_LABEL_RE = re.compile(r"[/／、()（）\[\]［］【】或]")
 NOTE_PLACEHOLDER_RE = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
+UID_PLACEHOLDER_RE = re.compile(
+    r"同上|如上|同前|见上|占位|待补|待填|待定|"
+    r"(?:^|[\W_])(?:same\s+as\s+above|ditto|tbd|n/a|none|null|unknown|placeholder|missing_id|x{3,})(?:$|[\W_])",
+    re.IGNORECASE,
+)
+_FACT_PREFIX_BLOCK_RE = re.compile(r"^\s*【主盲核对实值：[^】]*】\s*")
+GAP_OPTIONAL_TEXT_FIELDS = (
+    "missing_evidence",
+    "affected_tables",
+    "affected_claim_types",
+    "allowed_release_scope",
+    "release_condition",
+)
+FACT_PREFIX_AXES = (
+    ("theme_match", "主题材", "primary_theme", "blind_theme"),
+    ("presentation_match", "呈现", "primary_presentation", "blind_presentation"),
+    ("fusion_match", "融合", "primary_fusion", "blind_fusion"),
+    ("narrative_intensity_match", "叙事强度", "primary_narrative_intensity", "blind_narrative_intensity"),
+    ("narrative_match", "叙事类型", "primary_narrative_motif", "blind_narrative_motif"),
+    ("visual_unit_match", "判定单元", "primary_visual_unit", "blind_visual_unit"),
+)
 NEXT_ACTIONS = {
     "validate-vocab": "按 errors 修订 --vocab，或核对 --roster、--pass1 与 --gaps 指向的名单、逐图记录和补图记录，再运行 validate-vocab。",
     "validate-tags": "按 errors 核对标签、证据和呈现判定单元，补齐所需字段后重新运行 tag_qc.py validate-tags。",
@@ -206,6 +227,140 @@ def _nonempty(value):
     return bool(value.strip()) if isinstance(value, str) else bool(value)
 
 
+def _seed_singleton_config(cfg: dict) -> tuple[bool, bool, set[str], dict[str, dict], str]:
+    policy = cfg.get("seed_singleton_policy") or {}
+    enabled = policy.get("allow_verified_seed_singleton_in_full") is True
+    require_report = policy.get("require_in_report_hit") is True
+    allowed_raw = {
+        str(tid).strip()
+        for tid in (policy.get("allowed_seed_tag_ids") or [])
+        if tid is not None and str(tid).strip()
+    }
+    catalog = {
+        str(item["tag_id"]): item
+        for item in (cfg.get("seed_theme_catalog") or [])
+        if isinstance(item, dict) and item.get("tag_id")
+    }
+    warning_type = str(policy.get("warning_type") or "seed_singleton_retained")
+    return enabled, require_report, allowed_raw, catalog, warning_type
+
+
+def _seed_singleton_failure_reason(
+    entry: dict,
+    only: str,
+    roster: dict,
+    cfg: dict,
+    *,
+    check_examples: bool,
+) -> str | None:
+    """Return None if outside seed_singleton_policy, '' if eligible and verified, or an error message."""
+    tid = str(entry.get("tag_id") or "")
+    ss_enabled, ss_require_report, allowed_raw, catalog, _ = _seed_singleton_config(cfg)
+    if not ss_enabled or tid not in allowed_raw or tid not in catalog:
+        return None
+
+    spec = catalog[tid]
+    legacy_domain_map = cfg.get("legacy_domain_id_map") or {}
+    raw_domain = entry.get("parent_domain")
+    resolved_domain = (
+        legacy_domain_map.get(raw_domain, raw_domain) if isinstance(raw_domain, str) else raw_domain
+    )
+    if not isinstance(raw_domain, str) or resolved_domain != spec.get("parent_domain"):
+        return (
+            f"{tid}: 基准词存量单例 parent_domain={raw_domain!r} 与目录定义 "
+            f"{spec.get('parent_domain')!r} 不一致，默认阻断"
+        )
+    zh = str(entry.get("label_zh") or "").strip()
+    if zh != str(spec.get("label_zh") or "").strip():
+        return (
+            f"{tid}: 基准词存量单例 label_zh={zh!r} 与目录定义 {spec.get('label_zh')!r} 不一致，默认阻断"
+        )
+    if not str(entry.get("definition") or "").strip():
+        return f"{tid}: 基准词存量单例缺少非空 definition，默认阻断"
+
+    if check_examples:
+        non_mkt_types = set((cfg.get("evidence_rules") or {}).get("non_marketing_evidence_types") or [])
+        examples = entry.get("include_examples") if isinstance(entry.get("include_examples"), list) else []
+        has_non_mkt = any(
+            isinstance(ex, dict)
+            and isinstance(ex.get("unified_app_id"), str)
+            and ex.get("unified_app_id").strip() == only
+            and ex.get("marketing_only") is not True
+            and ex.get("evidence_type") in non_mkt_types
+            and isinstance(ex.get("evidence_source_id"), str)
+            and bool(ex.get("evidence_source_id").strip())
+            and isinstance(ex.get("evidence_quote"), str)
+            and bool(ex.get("evidence_quote").strip())
+            and not NOTE_PLACEHOLDER_RE.search(ex.get("evidence_quote"))
+            for ex in examples
+        )
+        if not has_non_mkt:
+            return (
+                f"{tid}: 基准词存量单例缺少针对唯一命中 {only} 的有效非买量 include_examples 原证，默认阻断"
+            )
+
+    if not roster:
+        return (
+            f"{tid}: 基准词存量单例缺少名册（--roster/--bundle），无法核实 {only} 的 "
+            "in_report=true 存量身份，默认阻断"
+        )
+    app = roster.get(only)
+    if not isinstance(app, dict):
+        return f"{tid}: 基准词存量单例唯一命中 {only} 不在冻结名册中，无法核实存量身份，默认阻断"
+    if ss_require_report and app.get("in_report") is not True:
+        return (
+            f"{tid}: 基准词存量单例唯一命中 {only} 的 in_report={app.get('in_report')!r}（非布尔真 true），"
+            "仅允许报告名单存量产品触发保留，默认阻断"
+        )
+    roles = app.get("roles") if isinstance(app.get("roles"), list) else []
+    if app.get("is_new_release") is True or "new_release" in roles:
+        return f"{tid}: 基准词存量单例唯一命中 {only} 属新品，须改标 emerging=true 走新品分支，默认阻断"
+    return ""
+
+
+def _venue_skin_errors(prod: dict, cfg: dict) -> tuple[str | None, list[str]]:
+    vs_policy = cfg.get("venue_skin_policy") or {}
+    field_name = str(vs_policy.get("field_name") or "venue_skin")
+    required = bool(vs_policy.get("required", False))
+    min_chars = int(vs_policy.get("min_chars", 2))
+    max_chars = int(vs_policy.get("max_chars", 8))
+    forbidden_terms = [
+        term.strip()
+        for term in (vs_policy.get("forbidden_hyperbole_terms") or [])
+        if isinstance(term, str) and term.strip()
+    ]
+
+    uid = str(prod.get("unified_app_id") or "")
+    pname = prod.get("app_name") or uid
+    raw_val = prod.get(field_name)
+    if raw_val is None:
+        if required:
+            return None, [f"{pname} ({uid}): missing required {field_name}"]
+        return None, []
+    if not isinstance(raw_val, str):
+        return None, [f"{pname} ({uid}): {field_name} must be a string"]
+
+    cleaned = raw_val.strip()
+    if not cleaned:
+        return None, [f"{pname} ({uid}): {field_name} must not be empty or whitespace"]
+
+    errors = []
+    if len(cleaned) < min_chars or len(cleaned) > max_chars:
+        errors.append(
+            f"{pname} ({uid}): {field_name} {cleaned!r} length {len(cleaned)} outside [{min_chars}, {max_chars}]"
+        )
+    folded = cleaned.casefold()
+    hits = [term for term in forbidden_terms if term.casefold() in folded]
+    if hits:
+        errors.append(
+            f"{pname} ({uid}): {field_name} {cleaned!r} 命中买量浮夸禁词 {hits!r}；"
+            "请改写为 2–8 字平实日常的中性场所或物件名词（如将「帝国历史博物馆」改写为「历史博物馆」）"
+        )
+    if errors:
+        return None, errors
+    return cleaned, []
+
+
 def _presentation_vocab_errors(item, forbidden_terms, dimension_tokens, dimension_re):
     tid = str(item.get("tag_id") or "")
     errors = []
@@ -330,21 +485,96 @@ def _vocab_pass1_audit(args, roster, pass1, visual_policy, errors):
     }
 
 
+def _valid_supplement_text(value) -> tuple[bool, str | None]:
+    if not isinstance(value, str) or not value.strip():
+        return False, "须为非空字符串"
+    cleaned = value.strip()
+    if len(cleaned) < 4:
+        return False, f"长度 {len(cleaned)} < 4"
+    placeholder = NOTE_PLACEHOLDER_RE.search(cleaned)
+    if placeholder:
+        return False, f"含占位词 {placeholder[0]!r}"
+    return True, None
+
+
+def _validate_gap_register(args, errors) -> tuple[Path | None, set[str]]:
+    gap_path = (
+        Path(args.gaps)
+        if getattr(args, "gaps", None)
+        else (Path(args.roster).with_name("gap_register.json") if getattr(args, "roster", None) else None)
+    )
+    if gap_path is None or (not getattr(args, "gaps", None) and not gap_path.is_file()):
+        return gap_path, set()
+
+    def add_err(msg: str) -> None:
+        if msg not in errors:
+            errors.append(msg)
+
+    gap_data = read(gap_path)
+    gaps = gap_data.get("gaps") if isinstance(gap_data, dict) else gap_data
+    if not isinstance(gaps, list) or any(not isinstance(gap, dict) for gap in gaps):
+        add_err(f"gap_register.json ({gap_path}): gaps 必须为 JSON 对象数组")
+        return gap_path, set()
+
+    supplemented = set()
+    for index, gap in enumerate(gaps, start=1):
+        valid_contract = True
+        if ("id" in gap and "gap_id" not in gap) or ("level" in gap and "impact_level" not in gap):
+            add_err(f"gap_register.json ({gap_path}) 第 {index} 条记录使用了旧键，请改用 gap_id 与 impact_level")
+            valid_contract = False
+        gap_id = gap.get("gap_id")
+        status = gap.get("status")
+        level = gap.get("impact_level")
+        if not isinstance(gap_id, str) or not gap_id.strip():
+            add_err(f"gap_register.json ({gap_path}) 第 {index} 条记录的 gap_id 须为非空字符串")
+            valid_contract = False
+        if not isinstance(status, str) or not status.strip():
+            add_err(f"gap_register.json ({gap_path}) 第 {index} 条记录的 status 须为非空字符串")
+            valid_contract = False
+        if not isinstance(level, str) or level not in ("L1", "L2", "L3"):
+            add_err(f"gap_register.json ({gap_path}) 第 {index} 条记录的 impact_level 须为 L1、L2 或 L3")
+            valid_contract = False
+
+        for opt_field in GAP_OPTIONAL_TEXT_FIELDS:
+            val = gap.get(opt_field)
+            if val in (None, "", []):
+                continue
+            text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
+            placeholder = NOTE_PLACEHOLDER_RE.search(text)
+            if placeholder:
+                add_err(
+                    f"gap_register.json ({gap_path}) 第 {index} 条 {level or 'gap'} 记录的 {opt_field} 含占位词 {placeholder[0]!r}"
+                )
+                valid_contract = False
+
+        has_sup_src = "supplement_source" in gap and gap.get("supplement_source") is not None
+        has_sup_res = "supplement_result" in gap and gap.get("supplement_result") is not None
+        if level == "L3" or has_sup_src or has_sup_res:
+            for sup_field, is_present in (("supplement_source", has_sup_src), ("supplement_result", has_sup_res)):
+                if not is_present:
+                    continue
+                ok, reason = _valid_supplement_text(gap.get(sup_field))
+                if not ok:
+                    add_err(
+                        f"gap_register.json ({gap_path}) 第 {index} 条 {level or 'gap'} 记录的 {sup_field} 无效：{reason}"
+                    )
+                    valid_contract = False
+
+        uid = gap.get("unified_app_id")
+        src_ok, _ = _valid_supplement_text(gap.get("supplement_source"))
+        res_ok, _ = _valid_supplement_text(gap.get("supplement_result"))
+        if level == "L3" and valid_contract and isinstance(uid, str) and uid.strip() and src_ok and res_ok:
+            supplemented.add(uid.strip())
+    return gap_path, supplemented
+
+
 def _check_l3_supplements(args, totals, missing_halves, errors):
+    gap_path, supplemented = _validate_gap_register(args, errors)
     over_limit = {genre: ids for genre, ids in missing_halves.items() if len(ids) * 10 > totals[genre] * 3}
-    if over_limit:
-        gap_path = Path(args.gaps) if args.gaps else Path(args.roster).with_name("gap_register.json")
-        gap_data = read(gap_path) if args.gaps or gap_path.is_file() else {"gaps": []}
-        gaps = gap_data["gaps"] if isinstance(gap_data, dict) else gap_data
-        supplemented = {
-            str(gap.get("unified_app_id")) for gap in gaps
-            if gap.get("impact_level") == "L3" and _nonempty(gap.get("supplement_source"))
-            and _nonempty(gap.get("supplement_result"))
-        }
-        for genre, ids in sorted(over_limit.items()):
-            missing = sorted(ids - supplemented)
-            if missing:
-                errors.append(f"{genre}: L3 缺半边 {len(ids)}/{totals[genre]}，缺补图记录 ({gap_path}): {', '.join(missing)}")
+    for genre, ids in sorted(over_limit.items()):
+        missing = sorted(ids - supplemented)
+        if missing:
+            errors.append(f"{genre}: L3 缺半边 {len(ids)}/{totals[genre]}，缺补图记录 ({gap_path}): {', '.join(missing)}")
 
 
 def _valid_screenshot_index(value):
@@ -420,13 +650,18 @@ def _validate_vocab(args):
     errors, warnings = [], []
     warnings_structured = []
 
-    def warn(tid, warning_type, message=None):
-        warnings.append(f"{tid}: {message or warning_type}")
-        warnings_structured.append({"tag_id": tid, "warning_type": warning_type, "message": message or warning_type})
+    def warn(tid, warning_type, message=None, **extra):
+        msg = message or warning_type
+        warnings.append(f"{tid}: {msg}")
+        entry = {"tag_id": tid, "warning_type": warning_type, "message": msg}
+        entry.update(extra)
+        warnings_structured.append(entry)
 
     roster_bytes = Path(args.roster).read_bytes() if args.roster else None
     roster_doc = json.loads(roster_bytes.decode("utf-8-sig")) if args.roster else None
     roster = {str(row["unified_app_id"]): row for row in _extract_product_list(roster_doc)} if args.roster else {}
+    if args.preset == "full" and not roster:
+        errors.append("full preset requires nonempty --roster")
     if args.pass1 and not args.roster:
         errors.append("--pass1 requires --roster for screenshot coverage")
     zero_gameplay, l3_by_subgenre = set(), {}
@@ -438,6 +673,8 @@ def _validate_vocab(args):
         reviews, units, zero_gameplay, l3_by_subgenre = _vocab_pass1_audit(
             args, roster, json.loads(pass1_bytes.decode("utf-8-sig")), cfg["visual_unit_policy"], errors,
         )
+    else:
+        _validate_gap_register(args, errors)
 
     policy = cfg["presentation_policy"]
     axis_frozen = policy.get("axis_frozen") is True
@@ -464,6 +701,7 @@ def _validate_vocab(args):
     ni_reason_field = ni_policy.get("require_reason_field", "noise_isolation_reason")
     ni_max = int(ni_policy.get("max_isolated_tags_in_full", 2))
     ni_marked = []
+    _, _, ss_allowed_raw, seed_catalog, ss_warning_type = _seed_singleton_config(cfg)
     boilerplate_quotes = defaultdict(set)
     entry_map = {}
     hits_by_axis = defaultdict(set)
@@ -512,6 +750,23 @@ def _validate_vocab(args):
                                    if isinstance(parent_domain, str) else parent_domain)
                 if not isinstance(parent_domain, str) or resolved_domain not in primary_domain_ids:
                     errors.append(f"{tid}: invalid parent_domain {parent_domain!r} for {args.preset}")
+            raw_track = item.get("naming_track")
+            if raw_track is not None and not isinstance(raw_track, str):
+                errors.append(f"{tid}: naming_track must be a string, got {type(raw_track).__name__}")
+            else:
+                track = raw_track.strip() if isinstance(raw_track, str) else ""
+                seed_spec = seed_catalog.get(tid)
+                seed_track = seed_spec.get("naming_track") if isinstance(seed_spec, dict) else None
+                if not track and seed_spec is not None:
+                    track = str(seed_track or "").strip()
+                elif track and seed_spec is not None and track != seed_track:
+                    errors.append(
+                        f"{tid}: naming_track {track!r} mismatches seed_theme_catalog {seed_track!r}"
+                    )
+                if track not in {"venue_loop", "object_operation"}:
+                    errors.append(
+                        f"{tid}: missing or invalid naming_track {raw_track!r} (expected 'venue_loop' or 'object_operation')"
+                    )
         if axis == NARRATIVE_AXIS and zh not in cfg[NARRATIVE_AXIS]["controlled_enum"]:
             errors.append(f"{tid}: invalid narrative_motif '{zh}'")
         hit_ids = item.get("hit_app_ids", [])
@@ -533,14 +788,31 @@ def _validate_vocab(args):
             if axis in axes and not hits:
                 errors.append(f"{tid}: hit_app_ids must contain at least one app ID")
             if item.get(ni_field) is True:
+                if tid in ss_allowed_raw:
+                    errors.append(
+                        f"{tid}: {ni_field}=true 与 seed_singleton_policy（allowed_seed_tag_ids）"
+                        "两条单例例外路径互斥，不得叠加"
+                    )
                 if args.preset != "full" or axis != "theme_primary":
                     errors.append(f"{tid}: {ni_field}=true is only allowed on theme_primary in full preset")
                 if item.get("emerging") is True:
                     errors.append(f"{tid}: {ni_field}=true cannot be combined with emerging=true")
                 if len(hits) != 1:
                     errors.append(f"{tid}: {ni_field}=true requires exactly one hit, got {len(hits)}")
-                if args.roster and len(hits) == 1 and roster.get(next(iter(hits)), {}).get("in_report") is False:
-                    errors.append(f"{tid}: {ni_field}=true is not allowed for discovery_waist product")
+                elif not roster:
+                    errors.append(f"{tid}: {ni_field}=true requires nonempty --roster")
+                else:
+                    ni_uid = next(iter(hits))
+                    ni_app = roster.get(ni_uid)
+                    if not isinstance(ni_app, dict):
+                        errors.append(f"{tid}: {ni_field}=true hit {ni_uid} is not in --roster")
+                    elif ni_app.get("in_report") is False:
+                        errors.append(f"{tid}: {ni_field}=true is not allowed for discovery_waist product")
+                    elif ni_app.get("in_report") is not True:
+                        errors.append(
+                            f"{tid}: {ni_field}=true hit {ni_uid} requires boolean in_report=true, "
+                            f"got {ni_app.get('in_report')!r}"
+                        )
                 reason_val = str(item.get(ni_reason_field) or "").strip()
                 if not reason_val:
                     errors.append(f"{tid}: {ni_field}=true requires nonempty {ni_reason_field}")
@@ -555,19 +827,33 @@ def _validate_vocab(args):
                         "腰部单命中需 emerging=true 或补第二款实证"
                     )
                 else:
-                    is_full_pool = (
-                        args.preset == "full" and axis == "theme_primary" and bool(args.roster)
-                        and any(product.get("in_report") is False for product in roster.values())
-                    )
+                    is_full_pool = args.preset == "full" and axis == "theme_primary"
                     if is_full_pool:
                         if item.get(ni_field) is True:
-                            reason_val = str(item.get(ni_reason_field) or "").strip()
-                            warn(tid, "one hit with noise_isolation=true", reason_val)
+                            if tid not in ss_allowed_raw:
+                                reason_val = str(item.get(ni_reason_field) or "").strip()
+                                warn(tid, "one hit with noise_isolation=true", reason_val)
                         else:
-                            errors.append(
-                                f"{tid}: full 模式下非新品单命中主题材默认阻断，须归并入基准词或上位具体词"
-                                f"（榜单异质样本须标 {ni_field}=true 并填 {ni_reason_field}）"
+                            ss_res = _seed_singleton_failure_reason(
+                                item, only, roster, cfg, check_examples=True
                             )
+                            if ss_res == "":
+                                app_name = str(roster[only].get("app_name") or only)
+                                warn(
+                                    tid,
+                                    ss_warning_type,
+                                    f"命中许可基准词存量报告单例 {app_name} ({only})，"
+                                    "凭独立实物介质或专有空间非买量实证受控保留",
+                                    hit_app_id=only,
+                                    app_name=app_name,
+                                )
+                            elif isinstance(ss_res, str):
+                                errors.append(ss_res)
+                            else:
+                                errors.append(
+                                    f"{tid}: full 模式下非新品单命中主题材默认阻断，须归并入基准词或上位具体词"
+                                    f"（榜单异质样本须标 {ni_field}=true 并填 {ni_reason_field}）"
+                                )
                     else:
                         warn(tid, "one hit without emerging=true")
         if item.get("emerging") is True:
@@ -692,16 +978,20 @@ def _validate_vocab(args):
         note = item.get("irreducibility_note")
         if axis == "presentation" and axis_frozen:
             note_errors = []
-            frozen_note = str(item.get("frozen_axis_note") or "").strip()
-            placeholder = NOTE_PLACEHOLDER_RE.search(frozen_note) if frozen_note else None
-            if not frozen_note:
-                note_errors.append(
-                    f"{tid}: {share_label}，呈现轴已冻结，须写非空 frozen_axis_note 说明本条为何不可再分"
-                )
-            elif placeholder:
-                note_errors.append(
-                    f"{tid}: frozen_axis_note 含占位词 '{placeholder[0]}'，须写清本条不可再分的依据"
-                )
+            raw_fn = item.get("frozen_axis_note")
+            if raw_fn is not None and not isinstance(raw_fn, str):
+                note_errors.append(f"{tid}: frozen_axis_note must be a nonempty string")
+            else:
+                frozen_note = raw_fn.strip() if isinstance(raw_fn, str) else ""
+                placeholder = NOTE_PLACEHOLDER_RE.search(frozen_note) if frozen_note else None
+                if not frozen_note:
+                    note_errors.append(
+                        f"{tid}: {share_label}，呈现轴已冻结，须写非空 frozen_axis_note 说明本条为何不可再分"
+                    )
+                elif placeholder:
+                    note_errors.append(
+                        f"{tid}: frozen_axis_note 含占位词 '{placeholder[0]}'，须写清本条不可再分的依据"
+                    )
             if note is not None:
                 note_errors.extend(_irreducibility_errors(tid, note, hit_ids))
         elif note is None:
@@ -721,10 +1011,77 @@ def _validate_vocab(args):
 
     fusion_count = sum(item.get("axis") == "fusion_secondary" for item in entries)
     fusion_audit = metadata.get("fusion_zero_audit")
-    if not fusion_count and not (
-        (isinstance(fusion_audit, (list, dict)) and fusion_audit) or _nonempty(metadata.get("fusion_disposition"))
-    ):
-        errors.append("zero fusion_secondary tags require nonempty fusion_zero_audit or fusion_disposition")
+    if not fusion_count:
+        if fusion_audit is None:
+            if args.preset == "full":
+                errors.append(
+                    "full preset with zero fusion_secondary tags requires nonempty fusion_zero_audit array"
+                )
+            elif not _nonempty(metadata.get("fusion_disposition")):
+                errors.append("zero fusion_secondary tags require nonempty fusion_zero_audit or fusion_disposition")
+        elif not isinstance(fusion_audit, list) or not fusion_audit:
+            errors.append("fusion_zero_audit must be a nonempty array of objects")
+        else:
+            norm_reasons = defaultdict(list)
+            seen_audit_uids = set()
+            for idx, row in enumerate(fusion_audit):
+                if not isinstance(row, dict):
+                    errors.append(f"fusion_zero_audit[{idx}] must be an object")
+                    continue
+                raw_uid = row.get("unified_app_id")
+                uid = raw_uid.strip() if isinstance(raw_uid, str) else ""
+                uid_label = uid or "missing_id"
+                if not isinstance(raw_uid, str) or not uid:
+                    errors.append(
+                        f"fusion_zero_audit[{idx}] ({uid_label}): missing nonempty string unified_app_id"
+                    )
+                else:
+                    if uid in seen_audit_uids:
+                        errors.append(
+                            f"fusion_zero_audit[{idx}] ({uid}): duplicate unified_app_id"
+                        )
+                    seen_audit_uids.add(uid)
+                    if args.roster:
+                        if uid not in roster:
+                            errors.append(f"fusion_zero_audit[{idx}] ({uid}): unified_app_id outside --roster")
+                    else:
+                        if (
+                            len(uid) < 4
+                            or any(ch.isspace() for ch in raw_uid)
+                            or UID_PLACEHOLDER_RE.search(uid)
+                        ):
+                            errors.append(
+                                f"fusion_zero_audit[{idx}] ({uid}): invalid unified_app_id format without --roster"
+                            )
+
+                raw_reason = row.get("reason")
+                reason = raw_reason.strip() if isinstance(raw_reason, str) else ""
+                if not isinstance(raw_reason, str) or not reason:
+                    errors.append(f"fusion_zero_audit[{idx}] ({uid_label}): missing nonempty string reason")
+                    continue
+                if len(reason) < 6:
+                    errors.append(
+                        f"fusion_zero_audit[{idx}] ({uid_label}): reason length {len(reason)} < 6"
+                    )
+                placeholder = NOTE_PLACEHOLDER_RE.search(reason)
+                if placeholder:
+                    errors.append(
+                        f"fusion_zero_audit[{idx}] ({uid_label}): reason contains placeholder {placeholder[0]!r}"
+                    )
+                candidate_names = [
+                    (roster.get(uid, {}).get("app_name") or "") if uid else "",
+                    str(row.get("app_name") or ""),
+                    str(row.get("candidate") or ""),
+                ]
+                norm = _normalize_boilerplate_quote(reason, candidate_names)
+                if not norm:
+                    errors.append(f"fusion_zero_audit[{idx}] ({uid_label}): normalized reason is empty")
+                else:
+                    norm_reasons[norm].append((idx, uid_label))
+            for items in norm_reasons.values():
+                if len(items) >= 2:
+                    refs = ", ".join(f"[{idx}] ({uid_label})" for idx, uid_label in items)
+                    errors.append(f"fusion_zero_audit 存在重复模板理由：{refs}")
 
     # Freeze existing pilot tag_ids when expanding to full
     if args.prior_vocab and mode_cfg.get("freeze_existing_pilot_tag_ids_on_expand", False):
@@ -1019,6 +1376,11 @@ def cmd_render_signoff(args) -> int:
     legacy_domain_map = cfg.get("legacy_domain_id_map") or {}
     axis_tables, matches = [], defaultdict(dict)
     concentration = {"groups": [], "products": []}
+    frozen_notes = []
+    pres_policy = cfg["presentation_policy"]
+    axis_frozen = pres_policy.get("axis_frozen") is True
+    warn_threshold = pres_policy["max_share_warning"]
+    conc_policy = cfg["concentration_policy"]
     for axis, label in axes.items():
         rows, denominator = [], len(hits_by_axis[axis])
         for tid, item in sorted(entries.items()):
@@ -1032,7 +1394,8 @@ def cmd_render_signoff(args) -> int:
                 primary = domains.get(domain_id, "")
             else:
                 primary = ""
-            share = f"{len(hits) / denominator:.1%}" if denominator else "—"
+            share_ratio = len(hits) / denominator if denominator else 0.0
+            share = f"{share_ratio:.1%}" if denominator else "—"
             in_report_hits = len(hits & report_uids)
             report_share = f"{in_report_hits / report_denom:.1%}" if report_denom else "—"
             examples = [json.dumps(item.get(field, []), ensure_ascii=False) for field in ("include_examples", "exclude_examples")]
@@ -1043,13 +1406,21 @@ def cmd_render_signoff(args) -> int:
             for level, records in concentration.items():
                 note = item.get("irreducibility_note") or {}
                 records.extend((tid, json.dumps(row, ensure_ascii=False)) for row in note.get(level, []))
+            eligible = len(hits) >= conc_policy["min_hits"] or denominator >= conc_policy["min_axis_denominator"]
+            if axis == "presentation" and axis_frozen and share_ratio > warn_threshold and eligible:
+                frozen_note = item.get("frozen_axis_note")
+                if isinstance(frozen_note, str) and frozen_note.strip():
+                    frozen_notes.append((tid, item["label_zh"], f"{len(hits)}/{denominator} ({share})", frozen_note.strip()))
         axis_tables.append((f"{label}（占比分母 {denominator} 款）",
                             ("tag_id", "一级", "短词", "定义", "命中数", "占比",
                              "报告名单命中", "报告名单占比", "纳入例", "排除例", "emerging"), rows))
 
     dispositions = {"exceeds recommended": "保留当前短词或缩短词名", "one hit without emerging=true": "核对实证后决定保留或归入近义标签",
                     "one hit with noise_isolation=true": "核对榜单异质样本隔离理由后决定是否保留",
+                    "seed_singleton_retained": "核对基准词独立实物介质或专有空间实证及报告名单存量代表作后确认保留",
                     "official morphemes in label_zh": "核对词名是否需要改为具体对象", "small_denominator": "记录小分母，扩样后复核"}
+    _, _, _, _, ss_warning_type = _seed_singleton_config(cfg)
+    dispositions.setdefault(ss_warning_type, dispositions["seed_singleton_retained"])
     warnings = result["warnings_structured"]
     matrix_html, matrix_md = _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings,
                                              args.preset, cfg, valid_pres_uids=hits_by_axis["presentation"])
@@ -1121,8 +1492,32 @@ def cmd_render_signoff(args) -> int:
     sample_cards = "".join(f'<article class="vocab-card" data-sample-card><h3>{E(title)}</h3><p>{E(tags)}</p><p>{E(source)}</p></article>'
                            for title, tags, source in samples)
     tables = "".join(f"<h3>{title}</h3>{_signoff_table(title, headers, rows)}" for title, headers, rows in axis_tables)
-    groups = _signoff_table("集中度分组论证", ("tag_id", "判据与依据"), concentration["groups"])
-    products = _signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"])
+    frozen_table_html = (
+        _signoff_table("冻结轴集中度说明", ("tag_id", "短词", "命中占比", "冻结轴不可再分说明"), frozen_notes)
+        if frozen_notes else ""
+    )
+    if frozen_notes and not concentration["groups"] and not concentration["products"]:
+        concentration_html = frozen_table_html
+    else:
+        groups = _signoff_table("集中度分组论证", ("tag_id", "判据与依据"), concentration["groups"])
+        products = _signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"])
+        concentration_html = f"{frozen_table_html}{groups}{products}"
+    concentration_md = ""
+    if frozen_notes or concentration["groups"] or concentration["products"]:
+        concentration_md_parts = []
+        if frozen_notes:
+            concentration_md_parts.append(
+                _signoff_table("冻结轴集中度说明", ("tag_id", "短词", "命中占比", "冻结轴不可再分说明"), frozen_notes, markdown=True)
+            )
+        if concentration["groups"]:
+            concentration_md_parts.append(
+                _signoff_table("集中度分组论证", ("tag_id", "判据与依据"), concentration["groups"], markdown=True)
+            )
+        if concentration["products"]:
+            concentration_md_parts.append(
+                _signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"], markdown=True)
+            )
+        concentration_md = "## 两层集中度\n\n" + "".join(concentration_md_parts)
     denoms = ('<section class="signoff-two-denoms">'
               f'<p class="signoff-denom"><strong>发现池分母 {discovery_denom} 款</strong>：本轮发现池全量，'
               '取自 product_roster.json 的 stats.total_products，三轴总览的占比与覆盖率按此分母计算。</p>'
@@ -1142,13 +1537,13 @@ def cmd_render_signoff(args) -> int:
 <section class="dash-section signoff-axis-table" id="axes"><h2>三轴总览</h2>{tables}</section>
 <section class="dash-section"><h2>{len(samples)} 款样例</h2>{sample_cards}</section>
 <details class="dash-section"><summary>附录</summary><h3 id="warnings">告警与处置</h3>{_signoff_table(*warning_table)}
-<h3 id="concentration">两层集中度</h3>{groups}{products}<h3>判定单元与 L3</h3>{_signoff_table(*unit_table)}
+<h3 id="concentration">两层集中度</h3>{concentration_html}<h3>判定单元与 L3</h3>{_signoff_table(*unit_table)}
 <h3 id="fusion_zero_audit">融合归零审计</h3><pre>{E(audit)}</pre></details></main></body></html>"""
     markdown = (f"# 词表签字 · {args.preset}\n\n发现池分母 {discovery_denom} 款，报告名单分母 {report_denom} 款。\n\n"
                 f"{coverage}\n\n" + "\n".join(f"- {line}" for line in hash_lines.splitlines())
                 + "\n\n## 题材 × 品类分布矩阵\n\n" + matrix_md
                 + "## 三轴总览\n\n" + "".join(_signoff_table(*table, markdown=True) for table in axis_tables)
-                + "## 告警\n\n" + _signoff_table(*warning_table, markdown=True) + "## 判定单元与 L3\n\n"
+                + "## 告警\n\n" + _signoff_table(*warning_table, markdown=True) + concentration_md + "## 判定单元与 L3\n\n"
                 + _signoff_table(*unit_table, markdown=True) + f"## {len(samples)} 款样例\n\n"
                 + "".join(f"### {E(title)}\n\n{E(tags)}\n\n{E(source)}\n\n" for title, tags, source in samples)
                 + "## 拍板问题\n\n" + "".join(decision_md))
@@ -1202,6 +1597,9 @@ def cmd_validate_tags(args) -> int:
         tagged_uids.add(uid)
         if uid not in roster_map:
             errors.append(f"tagged product not in roster: {uid} ({pname})")
+
+        _, vs_errors = _venue_skin_errors(prod, cfg)
+        errors.extend(vs_errors)
 
         raw_tags = prod.get("tags")
         if not isinstance(raw_tags, list) or any(not isinstance(tag, dict) for tag in raw_tags):
@@ -1343,16 +1741,25 @@ def cmd_validate_tags(args) -> int:
     return 0 if not errors else 2
 
 
+def _strip_nested_keys(obj, strip_keys: set[str], *, strip_game_iq: bool = False) -> None:
+    if isinstance(obj, dict):
+        for k in list(obj.keys()):
+            if k in strip_keys or (strip_game_iq and "game_iq" in k.lower()):
+                obj.pop(k, None)
+            else:
+                _strip_nested_keys(obj[k], strip_keys, strip_game_iq=strip_game_iq)
+    elif isinstance(obj, list):
+        for item in obj:
+            _strip_nested_keys(item, strip_keys, strip_game_iq=strip_game_iq)
+
+
 def _strip_blind_fields(prod_bundle: dict, strip_keys: set[str]) -> dict:
     cleaned = deepcopy(prod_bundle)
-    for k in list(cleaned.keys()):
-        if k in strip_keys:
-            cleaned.pop(k, None)
-    l1 = cleaned.get("layer1_store_facts")
-    if isinstance(l1, dict):
-        for k in list(l1.keys()):
-            if k in strip_keys or "game_iq" in k.lower():
-                l1.pop(k, None)
+    keys = set(strip_keys)
+    _strip_nested_keys(cleaned, keys, strip_game_iq=False)
+    layer1 = cleaned.get("layer1_store_facts")
+    if isinstance(layer1, (dict, list)):
+        _strip_nested_keys(layer1, keys, strip_game_iq=True)
     return cleaned
 
 
@@ -1360,7 +1767,8 @@ def cmd_sample(args) -> int:
     cfg = load_blacklist_cfg()
     mode_cfg = cfg["mode_thresholds"][args.preset]
     proto = cfg["blind_retest_protocol"]
-    strip_keys = set(proto["strip_input_fields"]) | {INTENSITY_AXIS, NARRATIVE_AXIS, "narrative_evidence"}
+    vs_field = str((cfg.get("venue_skin_policy") or {}).get("field_name") or "venue_skin")
+    strip_keys = set(proto["strip_input_fields"]) | {INTENSITY_AXIS, NARRATIVE_AXIS, "narrative_evidence", vs_field}
 
     bundle = read(Path(args.bundle).resolve())
     bundle_map = {str(p["unified_app_id"]): p for p in _extract_product_list(bundle)}
@@ -1716,7 +2124,7 @@ def _check_final_emerging(entries, hits_by_id, preset, roster_path, policy):
         if len(hits) != 1:
             raise ValueError(f"{tid}: emerging=true requires exactly one final hit, got {len(hits)}")
         if not roster_path:
-            continue
+            raise ValueError(f"{tid}: emerging=true requires --roster in finalize")
         uid = next(iter(hits))
         app = roster.get(uid, {})
         if app.get("is_new_release") is not True:
@@ -1733,11 +2141,21 @@ def _check_final_emerging(entries, hits_by_id, preset, roster_path, policy):
             raise ValueError(f"{tid}: emerging hit {uid} must be within new_release_window")
 
 
-def _check_final_noise_and_singletons(entries, hits_by_id, preset, roster_path, cfg, *, fallback_roster=None):
+def _check_final_noise_and_singletons(
+    entries,
+    hits_by_id,
+    preset,
+    roster_path,
+    cfg,
+    *,
+    fallback_roster=None,
+    products_by_uid=None,
+):
     ni_policy = cfg.get("noise_isolation_policy") or {}
     ni_field = ni_policy.get("field_name", "noise_isolation")
     ni_reason_field = ni_policy.get("require_reason_field", "noise_isolation_reason")
     ni_max = int(ni_policy.get("max_isolated_tags_in_full", 2))
+    _, _, ss_allowed_raw, _, _ = _seed_singleton_config(cfg)
     if roster_path:
         roster_doc = read(Path(roster_path).resolve())
         roster = {str(row["unified_app_id"]): row for row in _extract_product_list(roster_doc)}
@@ -1749,6 +2167,11 @@ def _check_final_noise_and_singletons(entries, hits_by_id, preset, roster_path, 
         if entry.get(ni_field) is not True:
             continue
         tid = entry["tag_id"]
+        if tid in ss_allowed_raw:
+            raise ValueError(
+                f"{tid}: {ni_field}=true 与 seed_singleton_policy（allowed_seed_tag_ids）"
+                "两条单例例外路径互斥，不得叠加"
+            )
         hits = hits_by_id.get(tid, set())
         if preset != "full":
             raise ValueError(f"{tid}: {ni_field}=true is only allowed in full preset")
@@ -1761,22 +2184,85 @@ def _check_final_noise_and_singletons(entries, hits_by_id, preset, roster_path, 
         if len(hits) != 1:
             raise ValueError(f"{tid}: {ni_field}=true requires exactly one final hit, got {len(hits)}")
         uid = next(iter(hits))
-        if roster and roster.get(uid, {}).get("in_report") is False:
+        if not roster:
+            raise ValueError(f"{tid}: {ni_field}=true requires nonempty --roster")
+        app = roster.get(uid)
+        if not isinstance(app, dict):
+            raise ValueError(f"{tid}: {ni_field}=true final hit {uid} is not in roster")
+        if app.get("in_report") is False:
             raise ValueError(f"{tid}: {ni_field}=true is not allowed for discovery_waist product")
+        if app.get("in_report") is not True:
+            raise ValueError(
+                f"{tid}: {ni_field}=true final hit {uid} requires boolean in_report=true, "
+                f"got {app.get('in_report')!r}"
+            )
         ni_marked.append(tid)
     if len(ni_marked) > ni_max:
         raise ValueError(f"{ni_field}=true count exceeds max_isolated_tags_in_full ({ni_max})")
 
-    if preset == "full" and roster and any(row.get("in_report") is False for row in roster.values()):
+    if preset == "full":
+        non_mkt_types = set((cfg.get("evidence_rules") or {}).get("non_marketing_evidence_types") or [])
         for entry in entries:
             if entry.get("axis") != "theme_primary" or entry.get("emerging") is True or entry.get(ni_field) is True:
                 continue
-            hits = hits_by_id.get(entry["tag_id"], set())
-            if len(hits) == 1:
-                raise ValueError(
-                    f"{entry['tag_id']}: full 模式下非新品单命中主题材默认阻断，须归并入基准词或上位具体词"
-                    f"（榜单异质样本须标 {ni_field}=true 并填 {ni_reason_field}）"
-                )
+            tid = entry["tag_id"]
+            hits = hits_by_id.get(tid, set())
+            if len(hits) != 1:
+                continue
+            only = next(iter(hits))
+            ss_res = _seed_singleton_failure_reason(entry, only, roster, cfg, check_examples=True)
+            if ss_res == "":
+                if products_by_uid is not None:
+                    prod = products_by_uid.get(only) or {}
+                    theme_tag = next(
+                        (
+                            t for t in (prod.get("tags") or [])
+                            if isinstance(t, dict) and t.get("slot") == "theme_primary" and t.get("tag_id") == tid
+                        ),
+                        None,
+                    )
+                    if (
+                        not isinstance(theme_tag, dict)
+                        or theme_tag.get("marketing_only") is True
+                        or theme_tag.get("evidence_type") not in non_mkt_types
+                        or not isinstance(theme_tag.get("evidence_source_id"), str)
+                        or not theme_tag.get("evidence_source_id").strip()
+                        or not isinstance(theme_tag.get("evidence_quote"), str)
+                        or not theme_tag.get("evidence_quote").strip()
+                    ):
+                        raise ValueError(
+                            f"{tid}: 基准词存量单例终裁产品 {only} 的 theme_primary 标签缺少有效非买量实证，默认阻断"
+                        )
+                continue
+            if isinstance(ss_res, str):
+                raise ValueError(ss_res)
+            raise ValueError(
+                f"{tid}: full 模式下非新品单命中主题材默认阻断，须归并入基准词或上位具体词"
+                f"（榜单异质样本须标 {ni_field}=true 并填 {ni_reason_field}）"
+            )
+
+
+def _comp_value_label(val, vocab_map: dict) -> str:
+    if val in (None, ""):
+        return "无"
+    key = str(val)
+    if key in vocab_map:
+        return str(vocab_map[key].get("label_zh") or key)
+    return key
+
+
+def _adjudication_fact_prefix(comp: dict | None, vocab_map: dict) -> str:
+    if not isinstance(comp, dict):
+        return ""
+    parts = []
+    for match_key, axis_label, primary_key, blind_key in FACT_PREFIX_AXES:
+        if comp.get(match_key) is False:
+            p_label = _comp_value_label(comp.get(primary_key), vocab_map)
+            b_label = _comp_value_label(comp.get(blind_key), vocab_map)
+            parts.append(f"{axis_label} 主判「{p_label}」／盲测「{b_label}」")
+    if not parts:
+        return ""
+    return "【主盲核对实值：" + "；".join(parts) + "】"
 
 
 def cmd_finalize(args) -> int:
@@ -1854,7 +2340,18 @@ def cmd_finalize(args) -> int:
     applied_log = []
     unresolved_low = []
     hits_by_id = defaultdict(set)
-    axes = cfg["slots"]["axes"]
+    slots_cfg = cfg["slots"]
+    axes = slots_cfg["axes"]
+    min_tags = int(slots_cfg["pass2_final_tags_per_product"]["min"])
+    max_tags = int(slots_cfg["pass2_final_tags_per_product"]["max"])
+    non_mkt_types = set(cfg["evidence_rules"]["non_marketing_evidence_types"])
+    comp_by_uid = {
+        str(c.get("unified_app_id")): c
+        for c in (qc.get("comparisons") or [])
+        if isinstance(c, dict) and c.get("unified_app_id") is not None
+    }
+    vs_field = str((cfg.get("venue_skin_policy") or {}).get("field_name") or "venue_skin")
+    vs_errors = []
     for prod in products:
         uid = str(prod["unified_app_id"])
         original_confidence = prod.get("confidence")
@@ -1865,17 +2362,23 @@ def cmd_finalize(args) -> int:
             if dec.get("status") == "pending_human_adjudication":
                 raise ValueError(f"{uid}: adjudication status is pending_human_adjudication")
             dec_by = str(dec.get("adjudicated_by") or adj_metadata.get("adjudicated_by") or "human")
-            if isinstance(dec.get("final_tags"), list) and dec["final_tags"]:
-                for t in dec["final_tags"]:
+            if "final_tags" in dec and dec["final_tags"] is not None:
+                dec_tags = dec["final_tags"]
+                if not isinstance(dec_tags, list) or not dec_tags or any(not isinstance(t, dict) for t in dec_tags):
+                    raise ValueError(f"{uid}: adjudication final_tags must be a nonempty array of objects")
+                for t in dec_tags:
                     if t.get("tag_id") not in vocab_map:
                         raise ValueError(f"adjudication uses unknown tag_id: {t.get('tag_id')}")
-                prod["tags"] = dec["final_tags"]
+                prod["tags"] = dec_tags
             for field in ("excluded_near_tags", "final_excluded_near_tags"):
                 if field in dec:
                     exclusions = dec[field]
                     if not isinstance(exclusions, list) or not exclusions:
                         raise ValueError(f"{uid}: adjudication {field} must be a nonempty array")
                     prod["excluded_near_tags"] = exclusions
+            vs_key = next((key for key in (f"final_{vs_field}", vs_field) if key in dec), None)
+            if vs_key is not None:
+                prod[vs_field] = dec[vs_key]
             _apply_narrative_adjudication(prod, dec, cfg)
             intensity = _checked_narrative_intensity(prod, cfg)
             prod["adjudicated_by"] = dec_by
@@ -1887,22 +2390,83 @@ def cmd_finalize(args) -> int:
                 is_human = role == "human" if role else dec_by.strip().lower() == "human"
             prod["adjudicated_by_human"] = is_human
             default_note = "人工复核确认" if prod["adjudicated_by_human"] else "复核确认"
-            prod["adjudication_note"] = str(dec.get("note") or dec.get("decision") or default_note)
+            raw_note = str(dec.get("note") or dec.get("decision") or default_note)
+            stripped_note = raw_note
+            while _FACT_PREFIX_BLOCK_RE.match(stripped_note):
+                stripped_note = _FACT_PREFIX_BLOCK_RE.sub("", stripped_note, count=1)
+            if not stripped_note.strip():
+                fallback_body = str(dec.get("decision") or default_note)
+                while _FACT_PREFIX_BLOCK_RE.match(fallback_body):
+                    fallback_body = _FACT_PREFIX_BLOCK_RE.sub("", fallback_body, count=1)
+                stripped_note = fallback_body.strip() or default_note
+            prefix = _adjudication_fact_prefix(comp_by_uid.get(uid), vocab_map)
+            final_note = f"{prefix}{stripped_note}" if prefix else stripped_note
+            prod["adjudication_note"] = final_note
             if original_confidence == "low":
                 prod["confidence"] = "adjudicated"
             if sources is not None:
                 evidence_errors = _narrative_evidence_errors(prod, intensity, sources, cfg)
                 if evidence_errors:
                     raise ValueError("；".join(evidence_errors))
-            applied_log.append({
-                "unified_app_id": uid, "app_name": prod.get("app_name"), "note": prod["adjudication_note"],
+            log_entry = {
+                "unified_app_id": uid, "app_name": prod.get("app_name"), "note": final_note,
                 "adjudicated_by": dec_by, "adjudicated_by_human": is_human,
-            })
+            }
+            if prefix:
+                log_entry["fact_prefix"] = prefix
+            applied_log.append(log_entry)
+        cleaned_vs, prod_vs_errors = _venue_skin_errors(prod, cfg)
+        if prod_vs_errors:
+            vs_errors.extend(prod_vs_errors)
+        elif cleaned_vs is not None:
+            prod[vs_field] = cleaned_vs
         if prod.get("confidence") == "low":
             unresolved_low.append(uid)
         prod[NARRATIVE_AXIS] = _checked_narrative(prod, cfg[NARRATIVE_AXIS]["controlled_enum"])
+        raw_tags = prod.get("tags")
+        if not isinstance(raw_tags, list) or any(not isinstance(t, dict) for t in raw_tags):
+            raise ValueError(f"{uid}: tags must be an array of objects")
         prod["tags"] = _main_tags(prod)
+        for tag in prod["tags"]:
+            if tag.get("slot") not in axes:
+                raise ValueError(f"{uid}: unknown main slot {tag.get('slot')!r}")
         final_tags = [tag for tag in prod["tags"] if tag.get("slot") in axes]
+        if not min_tags <= len(final_tags) <= max_tags:
+            raise ValueError(f"{uid}: final tag count {len(final_tags)} outside [{min_tags}, {max_tags}]")
+        slot_counts = defaultdict(int)
+        seen_tids = set()
+        for tag in final_tags:
+            slot = tag.get("slot")
+            tid = tag.get("tag_id")
+            if not isinstance(tid, str) or not tid:
+                raise ValueError(f"{uid}: final tag missing string tag_id")
+            if tid in seen_tids:
+                raise ValueError(f"{uid}: duplicate final tag_id {tid!r}")
+            seen_tids.add(tid)
+            if tid not in vocab_map:
+                raise ValueError(f"{uid}: unknown final tag_id {tid!r}")
+            if vocab_map[tid].get("axis") != slot:
+                raise ValueError(
+                    f"{uid}: final tag {tid!r} slot {slot!r} mismatches vocab axis {vocab_map[tid].get('axis')!r}"
+                )
+            slot_counts[slot] += 1
+            ev_type = tag.get("evidence_type")
+            ev_src = tag.get("evidence_source_id")
+            ev_quote = tag.get("evidence_quote")
+            if tag.get("marketing_only") is True or not isinstance(ev_type, str) or ev_type not in non_mkt_types:
+                raise ValueError(f"{uid}/{tid}: marketing-only or invalid evidence_type {ev_type!r} for final tag")
+            if not isinstance(ev_src, str) or not ev_src.strip():
+                raise ValueError(f"{uid}/{tid}: missing evidence_source_id for final tag")
+            if sources is not None and ev_src.strip() not in sources:
+                raise ValueError(f"{uid}/{tid}: unknown evidence_source_id {ev_src!r} in bundle sources")
+            if not isinstance(ev_quote, str) or not ev_quote.strip():
+                raise ValueError(f"{uid}/{tid}: missing evidence_quote for final tag")
+        for axis_name, axis_rule in axes.items():
+            cnt = slot_counts[axis_name]
+            if cnt < int(axis_rule["min"]) or cnt > int(axis_rule["max"]):
+                raise ValueError(
+                    f"{uid}: final slot {axis_name!r} count {cnt} outside [{axis_rule['min']}, {axis_rule['max']}]"
+                )
         _check_final_exclusions(prod, final_tags)
         copy_errors = _narrative_copy_errors(prod, final_tags)
         if copy_errors:
@@ -1920,11 +2484,19 @@ def cmd_finalize(args) -> int:
                     if promo_error:
                         raise ValueError(promo_error)
 
+    if vs_errors:
+        raise ValueError("；".join(vs_errors))
     if len(unresolved_low) > max_unresolved_low:
         raise ValueError(f"unresolved low_confidence products remain ({len(unresolved_low)}): {unresolved_low}")
     _check_final_emerging(vocab_entries, hits_by_id, preset, args.roster, cfg["emerging_policy"])
     _check_final_noise_and_singletons(
-        vocab_entries, hits_by_id, preset, args.roster, cfg, fallback_roster=fallback_roster,
+        vocab_entries,
+        hits_by_id,
+        preset,
+        args.roster,
+        cfg,
+        fallback_roster=fallback_roster,
+        products_by_uid={str(p["unified_app_id"]): p for p in products},
     )
 
     vocab_metadata = vocab_raw if isinstance(vocab_raw, dict) else {}

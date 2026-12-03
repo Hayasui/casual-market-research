@@ -118,7 +118,7 @@
      --output <报告目录>/research/charts/macro_dual_axis.svg \
      --metadata <报告目录>/research/charts/macro_dual_axis.json
    ```
-   （对其余品类 `*_rank_spec.json` 与 `merge_dual_axis_spec.json` 依次运行 `research_tools.py chart`。）
+   （对全部已生成的品类双轴趋势图 `*_dual_axis_spec.json`〔`full` 全月齐备时覆盖 `merge`、`match_3`、`hybrid_puzzle`、`simulation` 四品类，`pilot` 为 `merge`〕与排行图 `*_rank_spec.json` 依次运行 `research_tools.py chart`，生成对应 `.svg` 与 `.json` 元数据。）
 3. `data_pipeline.py build` 自动完成：
    - 仅对报告名单（`in_report: true`）下载每款 1 张图标至 `research/media/icons/`（供内嵌 HTML），仅发现池腰部（`in_report: false`）跳过图标下载。全量 120 款发现池每款下载最多 5 张核心商店截图至 `research/media/screenshots/`，供 Stage 2 读图，截图不内嵌 HTML。
    - 生成 `product_roster.json`、`market_input.json`（含 `merge` 月度序列与 `subgenre_breakdown_audit`、前后 3 月 `sum`、`percent_change`、`contribution`、`ratio` 近似 RPD、`concentration` CR10）和 `tagging_input_bundle.json`。`market_input.json`、CR10 与排行图只计报告名单的产品，`tagging_input_bundle.json` 覆盖全量 120 款发现池。

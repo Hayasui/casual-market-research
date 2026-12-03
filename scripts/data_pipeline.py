@@ -899,6 +899,12 @@ def _rank_new_candidates(candidates, rule, fixed):
     raise ValueError(f"unknown new_apps_target rule: {rule}")
 
 
+def _purge_chart_artifacts(charts_dir: Path, chart_id: str) -> None:
+    """Remove stale chart spec, SVG, and metadata JSON files for chart_id."""
+    for name in (f"{chart_id}_spec.json", f"{chart_id}.svg", f"{chart_id}.json"):
+        (charts_dir / name).unlink(missing_ok=True)
+
+
 def cmd_build(args) -> int:
     workspace_cfg, subgenres_cfg, _ = load_configs()
     out_dir = validate_out_dir(Path(args.out_dir), workspace_cfg)
@@ -1891,54 +1897,70 @@ def cmd_build(args) -> int:
     labels_map["merge_combined"] = "合成合计（二合+三合）"
     labels_map["macro_casual"] = "Casual 大盘"
 
+    charts_dir = out_dir / "research/charts"
     chart_specs_written = []
-    if all(m in entity_monthly_avail.get(("category", "macro_casual", "revenue"), set()) for m in win_months):
-        spec = {
-            "chart": {
-                "id": "macro_dual_axis",
-                "title": f"全球 Casual 休闲大盘月度收入与下载趋势（{win_months[0]}–{win_months[-1]}）",
-                "kind": "market_dual_axis",
-                "selectors": [
-                    {"entity_type": "category", "entity_id": "macro_casual", "country": "global", "platform": "unified", "metric": "revenue"},
-                    {"entity_type": "category", "entity_id": "macro_casual", "country": "global", "platform": "unified", "metric": "downloads"},
-                ],
-            },
-            "data": "../data/market_result.json",
-            "labels": labels_map,
-        }
-        p = out_dir / "research/charts/macro_dual_axis_spec.json"
-        write(p, spec)
-        chart_specs_written.append(safe_rel_path(p, out_dir))
 
-    for sg_id in enabled_sgs:
-        sg_name = subgenres_cfg["subgenres"][sg_id]["display_name"]
-        if sg_id == "merge":
-            dual_spec = {
+    def _has_full_months(etype: str, eid: str, *metrics: str) -> bool:
+        return bool(win_months) and all(
+            m in entity_monthly_avail.get((etype, eid, metric), set())
+            for metric in metrics
+            for m in win_months
+        )
+
+    def _emit_or_purge_dual_axis(eid: str, chart_id: str, title: str) -> None:
+        if _has_full_months("category", eid, "revenue", "downloads"):
+            spec = {
                 "chart": {
-                    "id": "merge_dual_axis",
-                    "title": f"合成品类月度净收入与下载趋势（{win_months[0]}–{win_months[-1]}）",
+                    "id": chart_id,
+                    "title": title,
                     "kind": "market_dual_axis",
                     "selectors": [
-                        {"entity_type": "category", "entity_id": "merge", "country": "global", "platform": "unified", "metric": "revenue"},
-                        {"entity_type": "category", "entity_id": "merge", "country": "global", "platform": "unified", "metric": "downloads"},
+                        {"entity_type": "category", "entity_id": eid, "country": "global", "platform": "unified", "metric": "revenue"},
+                        {"entity_type": "category", "entity_id": eid, "country": "global", "platform": "unified", "metric": "downloads"},
                     ],
                 },
                 "data": "../data/market_result.json",
                 "labels": labels_map,
             }
-            dp = out_dir / "research/charts/merge_dual_axis_spec.json"
-            write(dp, dual_spec)
-            chart_specs_written.append(safe_rel_path(dp, out_dir))
+            spec_path = charts_dir / f"{chart_id}_spec.json"
+            write(spec_path, spec)
+            chart_specs_written.append(safe_rel_path(spec_path, out_dir))
+        else:
+            _purge_chart_artifacts(charts_dir, chart_id)
+
+    _emit_or_purge_dual_axis(
+        "macro_casual",
+        "macro_dual_axis",
+        f"全球 Casual 休闲大盘月度收入与下载趋势（{win_months[0]}–{win_months[-1]}）",
+    )
+
+    enabled_sgs_set = set(enabled_sgs)
+    for sg_id in sorted(
+        subgenres_cfg["subgenres"],
+        key=lambda sid: int(subgenres_cfg["subgenres"][sid].get("cross_category_priority", 999)),
+    ):
+        dual_chart_id = f"{sg_id}_dual_axis"
+        rank_chart_id = f"subgenre_{sg_id}_rank"
+        if sg_id not in enabled_sgs_set:
+            _purge_chart_artifacts(charts_dir, dual_chart_id)
+            _purge_chart_artifacts(charts_dir, rank_chart_id)
+            continue
+        sg_name = subgenres_cfg["subgenres"][sg_id]["display_name"]
+        _emit_or_purge_dual_axis(
+            sg_id,
+            dual_chart_id,
+            f"{sg_name}品类月度净收入与下载趋势（{win_months[0]}–{win_months[-1]}）",
+        )
 
         top_eids = [
             p["entity_id"] for p in roster_by_uid.values()
             if p["primary_subgenre"] == sg_id and p["include_in_auto_cr10"] and p["in_report"]
-            and all(m in entity_monthly_avail.get(("product", p["entity_id"], "revenue"), set()) for m in win_months)
+            and _has_full_months("product", p["entity_id"], "revenue")
         ]
         if top_eids:
             rank_spec = {
                 "chart": {
-                    "id": f"subgenre_{sg_id}_rank",
+                    "id": rank_chart_id,
                     "title": f"{sg_name} Top{len(top_eids)} 近 6 个月 ST 净收入排行",
                     "kind": "market_rank",
                     "period": {"kind": "interval", "start": window["start"], "end": window["end"]},
@@ -1951,9 +1973,11 @@ def cmd_build(args) -> int:
                 "data": "../data/market_result.json",
                 "labels": labels_map,
             }
-            rp = out_dir / f"research/charts/subgenre_{sg_id}_rank_spec.json"
+            rp = charts_dir / f"{rank_chart_id}_spec.json"
             write(rp, rank_spec)
             chart_specs_written.append(safe_rel_path(rp, out_dir))
+        else:
+            _purge_chart_artifacts(charts_dir, rank_chart_id)
 
     run_state["current_stage"] = "stage1_done"
     run_state["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -59,7 +59,7 @@
         <div class="opp-mini-grid">
           <article class="opp-mini-card" data-placeholder="true">
             <div class="opp-mini-head">
-              <span class="badge badge-opp">[机会类型：画风差异]</span>
+              <span class="badge badge-opp badge-opp-direct_reference">[机会类型：可直接参考的题材组合]</span>
               <a class="opp-jump" href="#opp-placeholder_01">查看详情</a>
             </div>
             <h3>[一级题材 › 二级题材]</h3>
@@ -73,7 +73,7 @@
           </article>
           <article class="opp-mini-card" data-placeholder="true">
             <div class="opp-mini-head">
-              <span class="badge badge-opp">[机会类型：合成空白]</span>
+              <span class="badge badge-opp badge-opp-cross_genre_derivative">[机会类型：跨品类衍生题材组合]</span>
               <a class="opp-jump" href="#opp-placeholder_02">查看详情</a>
             </div>
             <h3>[一级题材 › 二级题材]</h3>
@@ -160,65 +160,126 @@
         <h2>2. 标签分布矩阵与立项方向</h2>
         <h3 class="subsec-title">2.1 跨品类标签供给矩阵</h3>
         <p class="muted">按主题材与呈现两段展示各品类覆盖度与 6 个月 ST 净收入合计。</p>
-        <div class="table-wrap">
+        <div class="table-wrap matrix-wrap">
           <table class="data-table matrix-table">
             <thead>
               <tr><th>标签</th><th>合成</th><th>三消</th><th>混变益智</th><th>模拟经营</th><th>合成供给状态</th></tr>
             </thead>
             <tbody>
               <tr class="group-divider"><td colspan="6">一、主题材轴（Theme Primary）</td></tr>
-              <tr data-placeholder="true">
+              <tr id="mx-r-placeholder_1" class="matrix-row" data-placeholder="true">
                 <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[合成空白示例]</a></td>
-                <td class="heat-absent">—</td>
-                <td class="heat-moderate"><strong>[款数]</strong> · [金额]</td>
-                <td class="heat-crowded"><strong>[款数]</strong> · [金额]</td>
-                <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
+                <td class="heat-absent"><span class="waist-only-summary">— <a class="cell-drill is-waist-only" href="#cd-placeholder_1--merge" aria-controls="cd-placeholder_1--merge">腰部 [款数] <span class="drill-arrow" aria-hidden="true">▾</span></a></span></td>
+                <td class="heat-moderate"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_1--match_3" aria-controls="cd-placeholder_1--match_3">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-crowded"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_1--hybrid_puzzle" aria-controls="cd-placeholder_1--hybrid_puzzle">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_1--simulation" aria-controls="cd-placeholder_1--simulation">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
                 <td><span class="signal-badge sig-spillover_gap"><span class="sig-main">供给不足</span><span class="sig-sub">（合成空白）</span></span></td>
               </tr>
-              <tr data-placeholder="true">
+              <tr id="cd-placeholder_1--merge" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 合成]</strong> <span class="cd-meta">报告名单 0 款 · $0.0M · 腰部参照 [款数]</span></div><a class="cd-close" href="#mx-r-placeholder_1">收起</a></div><div class="cd-waist-block"><p class="cd-waist-title">发现池腰部参照 [款数]（不计入本格款数与收入）</p><ul class="cd-list is-waist"><li><div class="cd-item-main"><span class="rank-badge">[腰部 #12]</span> <span class="cd-waist-name">[腰部产品]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></div></td>
+              </tr>
+              <tr id="cd-placeholder_1--match_3" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 三消]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_1">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_1--hybrid_puzzle" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 混变益智]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_1">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_1--simulation" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 模拟经营]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_1">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="mx-r-placeholder_2" class="matrix-row" data-placeholder="true">
                 <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[合成偏少示例]</a></td>
-                <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
-                <td class="heat-moderate"><strong>[款数]</strong> · [金额]</td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_2--merge" aria-controls="cd-placeholder_2--merge">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-moderate"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_2--match_3" aria-controls="cd-placeholder_2--match_3">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
                 <td class="heat-absent">—</td>
-                <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_2--simulation" aria-controls="cd-placeholder_2--simulation">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
                 <td><span class="signal-badge sig-low_supply"><span class="sig-main">供给不足</span><span class="sig-sub">（合成偏少）</span></span></td>
               </tr>
-              <tr data-placeholder="true">
+              <tr id="cd-placeholder_2--merge" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 合成]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_2">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[新品 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_2--match_3" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 三消]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_2">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_2--simulation" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 模拟经营]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_2">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="mx-r-placeholder_3" class="matrix-row" data-placeholder="true">
                 <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[合成常规示例]</a></td>
-                <td class="heat-moderate"><strong>[款数]</strong> · [金额]</td>
-                <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
+                <td class="heat-moderate"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_3--merge" aria-controls="cd-placeholder_3--merge">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_3--match_3" aria-controls="cd-placeholder_3--match_3">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
                 <td class="heat-absent">—</td>
                 <td class="heat-absent">—</td>
                 <td><span class="signal-badge sig-merge_regular"><span class="sig-main">供给充足</span><span class="sig-sub">（合成常规）</span></span></td>
               </tr>
+              <tr id="cd-placeholder_3--merge" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 合成]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_3">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_3--match_3" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 三消]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_3">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="mx-r-placeholder_4" class="matrix-row" data-placeholder="true">
+                <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[合成主榜前 10 单品示例]</a></td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_4--merge" aria-controls="cd-placeholder_4--merge">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-absent">—</td>
+                <td class="heat-absent">—</td>
+                <td class="heat-absent">—</td>
+                <td><span class="signal-badge sig-merge_proven">供给充足</span></td>
+              </tr>
+              <tr id="cd-placeholder_4--merge" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 合成]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_4">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="mx-r-placeholder_5" class="matrix-row" data-placeholder="true">
+                <td><a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[对象操作轨示例]</a></td>
+                <td class="heat-absent">—</td>
+                <td class="heat-moderate"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_5--match_3" aria-controls="cd-placeholder_5--match_3">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-crowded"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_5--hybrid_puzzle" aria-controls="cd-placeholder_5--hybrid_puzzle">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-absent">—</td>
+                <td><span class="signal-badge sig-derivative_ref">仅作衍生参考</span></td>
+              </tr>
+              <tr id="cd-placeholder_5--match_3" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 三消]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_5">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_5--hybrid_puzzle" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[一级 › 二级 × 混变益智]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_5">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[呈现形式]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
               <tr class="group-divider"><td colspan="6">二、呈现轴（Presentation）</td></tr>
-              <tr data-placeholder="true">
+              <tr id="mx-r-placeholder_6" class="matrix-row" data-placeholder="true">
                 <td><a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[合成扎堆示例]</a></td>
-                <td class="heat-crowded"><strong>[款数]</strong> · [金额]</td>
-                <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
+                <td class="heat-crowded"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_6--merge" aria-controls="cd-placeholder_6--merge">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_6--match_3" aria-controls="cd-placeholder_6--match_3">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
                 <td class="heat-absent">—</td>
                 <td class="heat-absent">—</td>
                 <td><span class="signal-badge sig-crowded"><span class="sig-main">供给充足</span><span class="sig-sub">（合成扎堆）</span></span></td>
               </tr>
-              <tr data-placeholder="true">
+              <tr id="cd-placeholder_6--merge" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[呈现形式 × 合成]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_6">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[一级 › 二级]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="cd-placeholder_6--match_3" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[呈现形式 × 三消]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_6">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[一级 › 二级]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
+              <tr id="mx-r-placeholder_7" class="matrix-row" data-placeholder="true">
                 <td><a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[样本待观察示例]</a></td>
                 <td class="heat-absent">—</td>
-                <td class="heat-singleton"><strong>[款数]</strong> · [金额]</td>
+                <td class="heat-singleton"><span class="cell-summary"><a class="cell-drill" href="#cd-placeholder_7--match_3" aria-controls="cd-placeholder_7--match_3">[款数] <span class="drill-arrow" aria-hidden="true">▾</span></a> · [金额]</span><br><small class="cell-exemplars">[代表产品]</small></td>
                 <td class="heat-absent">—</td>
                 <td class="heat-absent">—</td>
                 <td><span class="signal-badge sig-niche_watch"><span class="sig-main">需求存疑</span><span class="sig-sub">（样本待观察）</span></span></td>
               </tr>
+              <tr id="cd-placeholder_7--match_3" class="cell-detail" data-placeholder="true">
+                <td colspan="6" class="cell-detail-td"><div class="cd-inner"><div class="cd-head"><div><strong class="cd-title">[呈现形式 × 三消]</strong> <span class="cd-meta">报告名单 [款数] · [金额]</span></div><a class="cd-close" href="#mx-r-placeholder_7">收起</a></div><ul class="cd-list"><li><div class="cd-item-main"><span class="rank-badge">[主榜 #1]</span> <span>[代表产品]</span> <span class="cd-rev">[金额]</span></div><div class="cd-item-meta"><span class="cd-venue-skin"><small>具体包装</small>[平实具体包装]</span><span class="cd-orth-tag">[一级 › 二级]</span><span class="cd-narrative">[叙事强度]</span></div></li></ul></div></td>
+              </tr>
             </tbody>
           </table>
         </div>
-        <p class="muted">本矩阵以 [标签发现池款数] 款标签发现池收敛词表，本表的 [报告名单款数] 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，仅在发现池命中、报告名单零命中的词条保留观察行，四格标 —、旁注「仅腰部发现」且状态锁定「需求存疑（样本待观察）」；「供给不足（合成空白）」仅表示报告名单内无对应产品，不代表市场腰部无供给。混变益智与合成、三消、模拟经营维度正交，不与其余三类相加求和。</p>
-        <p class="muted matrix-signal-note">合成供给状态判据（仅按报告名单核算）：<strong>供给不足（合成空白）</strong>指合成 0 款，其余三类合计至少 2 款且近 6 个月 ST 净收入合计至少 2,000 万美元；<strong>供给不足（合成偏少）</strong>指合成 1 款且其余三类合计至少 2 款；<strong>供给充足（合成常规／合成扎堆）</strong>分别指合成命中 2 款、3 款及以上；<strong>需求存疑（样本待观察）</strong>指未达上述他类验证门槛（含仅腰部发现观察行），他类尚未跑通，不直接作蓝海推荐。</p>
+        <p class="muted">本矩阵以 [标签发现池款数] 款标签发现池收敛词表，本表的 [报告名单款数] 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，点击单元格内「N 款 ▾」或「腰部 N ▾」胶囊可在行下展开多格并行对照，查看具体包装与发现池腰部参照（腰部产品不计入供给款数与净收入）；仅在发现池命中、报告名单零命中的词条保留观察行并旁注「仅腰部发现」，业态空间轨状态锁定「需求存疑（样本待观察）」，对象操作轨维持「仅作衍生参考」；「供给不足（合成空白）」仅表示报告名单内无对应产品，不代表市场腰部无供给。混变益智与合成、三消、模拟经营维度正交，不与其余三类相加求和。</p>
+        <p class="muted matrix-signal-note">合成供给状态判据（仅按报告名单核算，主题材按业态空间轨与对象操作轨分别判级）：<strong>仅作衍生参考</strong>指对象操作轨主题材（不论合成或他类命中多少），作为跨品类机制与体验参照不直接判作空白；<strong>供给不足（合成空白）</strong>指业态空间轨合成 0 款，其余三类合计至少 2 款且近 6 个月 ST 净收入合计至少 2,000 万美元；<strong>供给不足（合成偏少）</strong>指业态空间轨合成 1 款（非主榜前 10 单品）且其余三类合计至少 2 款；<strong>供给充足</strong>指业态空间轨合成仅命中 1 款且该单品已入合成主榜前 10（合成主榜前 10 单品验证）；<strong>供给充足（合成常规／合成扎堆）</strong>分别指合成命中 2 款、3 款及以上；<strong>需求存疑（样本待观察）</strong>指业态空间轨未达上述验证门槛（含仅腰部发现观察行），他类尚未跑通，不直接作蓝海推荐。呈现轴仅按报告名单适用后五档（供给充足〔合成扎堆／合成常规〕、供给不足〔合成空白／合成偏少〕、需求存疑〔样本待观察〕），不套用「仅作衍生参考」与单品「供给充足」。</p>
         <h3 class="subsec-title">2.2 立项方向候选</h3>
         <p class="muted">围绕合成立项筛选供给不足或已获跨品类验证的一级 › 二级题材，供用研团队锁定下一步具体调研方向。</p>
         <div class="opp-detail-grid">
           <article id="opp-placeholder_01" class="opp-detail-card" data-placeholder="true">
             <div class="opp-detail-head">
-              <span class="badge badge-opp">[机会类型：画风差异]</span>
+              <span class="badge badge-opp badge-opp-direct_reference">[机会类型：可直接参考的题材组合]</span>
               <h3>[一级题材 › 二级题材]</h3>
             </div>
             <p class="opp-pres-line"><strong>建议呈现</strong>：[呈现词条]</p>
@@ -241,7 +302,7 @@
           </article>
           <article id="opp-placeholder_02" class="opp-detail-card" data-placeholder="true">
             <div class="opp-detail-head">
-              <span class="badge badge-opp">[机会类型：合成空白]</span>
+              <span class="badge badge-opp badge-opp-cross_genre_derivative">[机会类型：跨品类衍生题材组合]</span>
               <h3>[一级题材 › 二级题材]</h3>
             </div>
             <p class="opp-pres-line"><strong>建议呈现</strong>：[呈现词条]</p>
@@ -249,13 +310,16 @@
               <a class="tag-pill axis-theme_primary" href="#tag-placeholder_theme">[一级题材 › 二级题材]</a>
               <a class="tag-pill axis-presentation" href="#tag-placeholder_pres">[呈现 Tag]</a>
             </div>
+            <p class="opp-space-line"><strong>衍生二合空间命题</strong>：[占位：衍生出的二合空间整理或经营场景命题]</p>
             <p>[占位：跨品类供给差与标杆产品 ST 绑定流水。]</p>
             <p class="nr-val"><strong>近一年新品表现</strong>：[占位：新品表现或暂无对应新品。]</p>
             <details class="card-details">
               <summary>适配要点、主要风险与前置验证</summary>
               <div class="opp-cols">
                 <div><strong>合成适配要点</strong><ul><li>[占位：题材与合成玩法的承接条件。]</li></ul></div>
-                <div><strong>主要风险与成本</strong><ul><li>[占位：跨品类迁移的限制与成本。]</li></ul></div>
+                <div><strong>订单载体设想</strong><p>[占位：合成棋盘可承载的订单与道具产出链设想。]</p></div>
+                <div><strong>合成腰部试水反例与主要风险</strong><ul><li>[占位：合成腰部试水产品及跨品类迁移限制与成本。]</li></ul></div>
+                <div><strong>欧美 35+ 女性受众契合疑问</strong><ul><li>[占位：需验证该群体对该题材与体验的接受度疑问。]</li></ul></div>
                 <div><strong>立项前验证建议</strong><ol><li>[占位：验证对应需求的前置实验。]</li></ol></div>
               </div>
             </details>
