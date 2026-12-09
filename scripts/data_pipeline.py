@@ -2003,6 +2003,16 @@ AGENT_LEVEL_CHECKS_PENDING = (
     "mcp_st_readonly_probe", "mcp_metadata_readonly_probe", "remote_subagent_vision_probe_if_new_host",
 )
 
+_DELIVERY_SCREENSHOTS = (
+    "research/screenshots/01_overview_1440.png",
+    "research/screenshots/02_market_svg.png",
+    "research/screenshots/03_matrix_opps.png",
+    "research/screenshots/04_subgenre_cards.png",
+    "research/screenshots/05_new_apps.png",
+    "research/screenshots/06_films_appendix.png",
+    "research/screenshots/07_narrow_or_print.png",
+)
+
 _CHECKPOINT_SPECS = {
     "stage1_done": (("research/data/market_result.json", "research/data/product_roster.json", "research/data/tagging_input_bundle.json"), "stage2_draft_ready", ["references/stage2-tagging.md"], {"vocab_signed_off": False}, "python -B scripts/tag_qc.py validate-vocab --vocab {out_dir}/research/data/tag_vocab_draft.json --preset {preset} --roster {out_dir}/research/data/product_roster.json --pass1 {out_dir}/research/data/pass1_free_tags.json"),
     "stage2_draft_ready": (
@@ -2304,7 +2314,18 @@ def cmd_checkpoint(args) -> int:
                  "next_mandatory_references": list(refs), "open_l1_l2_gaps": open_gaps,
                  "last_verified_at": now_utc, "updated_at": now_utc, **flags}
     if stage == "delivered":
-        new_state["visual_qa_passed"] = bool(delivery_obj.get("browser_render_verified", False))
+        visual_qa_passed = bool(delivery_obj.get("browser_render_verified", False))
+        if visual_qa_passed:
+            invalid_shots = []
+            for rel in _DELIVERY_SCREENSHOTS:
+                shot = out_dir / rel
+                if not shot.is_file() or shot.stat().st_size == 0:
+                    invalid_shots.append(rel)
+            if invalid_shots:
+                raise ValueError(f"delivered: missing or empty screenshots: {', '.join(invalid_shots)}")
+            if "external_screenshot_checks" in new_state:
+                new_state["external_screenshot_checks"] = list(_DELIVERY_SCREENSHOTS)
+        new_state["visual_qa_passed"] = visual_qa_passed
 
     # 1 -> 2 -> 3 write order so packet_manifest.json hashes the final state and resume card.
     write(state_path, new_state)

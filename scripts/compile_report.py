@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from unicodedata import category
 from urllib.parse import urlsplit
 import zipfile
 
@@ -367,6 +368,7 @@ GAP_COLUMNS = (
 
 
 GAP_LEVELS = ("L1", "L2", "L3")
+L2_PRESENTATION_CLAIMS = {"呈现占比", "代表作", "建议呈现"}
 _GAP_NOTE_PLACEHOLDER_RE = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
 
 
@@ -436,9 +438,8 @@ def _load_gap_register(data_dir):
     return gaps
 
 
-def _open_gap_ids(gaps, level):
+def _open_gaps(gaps, level):
     _validate_gap_entries(gaps)
-    open_ids = []
     for gap in gaps:
         status = gap["status"].strip().lower()
         if gap["impact_level"] != level or status in {"closed", "resolved", "已关闭", "已解决"}:
@@ -447,8 +448,11 @@ def _open_gap_ids(gaps, level):
             reasons = (gap.get(key) for key in ("superseded_by", "resolution", "reason"))
             if any(value.strip() if isinstance(value, str) else value for value in reasons):
                 continue
-        open_ids.append(gap["gap_id"])
-    return open_ids
+        yield gap
+
+
+def _open_gap_ids(gaps, level):
+    return [gap["gap_id"] for gap in _open_gaps(gaps, level)]
 
 
 def cmd_check_gaps(args) -> int:
@@ -781,7 +785,7 @@ def _product_rev_sort_key(product: dict, market_idx: MarketIndex) -> tuple[int, 
     return (
         0 if rv is not None else 1,
         -(float(rv) if rv is not None else 0.0),
-        product.get("subgenre_rank") if product.get("subgenre_rank") is not None else 9999,
+        int(product["subgenre_rank"]) if product.get("subgenre_rank") is not None else 9999,
         str(product["unified_app_id"]),
     )
 
@@ -798,6 +802,44 @@ def _dedup_product_tags(tags) -> list[dict]:
         seen.add(key)
         out.append(tag)
     return out
+
+
+def _cross_genre_annotations(subgenres: dict) -> list[dict]:
+    return [
+        {**record, "apply_to_subgenres": frozenset(record.get("apply_to_subgenres", [sg_id]))}
+        for sg_id, cfg in subgenres.items()
+        for record in cfg.get("cross_genre_fusion_annotations", [])
+    ]
+
+
+def _fusion_tag_ids(tagged: dict):
+    return (tag["tag_id"] for tag in _dedup_product_tags(tagged.get("tags"))
+            if tag.get("slot") == "fusion_secondary")
+
+
+def _matches_cross_genre_anchor(product: dict, annotation: dict) -> bool:
+    uid = str(product.get("unified_app_id") or "")
+    ios_ids = {str(ios_id) for ios_id in (product.get("ios_app_ids") or [])}
+    return any(
+        (uid and uid == anchor.get("unified_app_id"))
+        or (anchor.get("ios_app_id") and str(anchor["ios_app_id"]) in ios_ids)
+        for anchor in annotation.get("anchor_products", [])
+    )
+
+
+def _cross_genre_badge(tid: str, label: str) -> str:
+    return f'<span class="badge badge-warn" data-cross-genre-fusion="{esc(tid)}">{esc(label)}</span>'
+
+
+def _matrix_product_tags(product: dict, presentation_enabled: bool) -> list[dict]:
+    raw_tags = product.get("tags") or []
+    tags = _dedup_product_tags(raw_tags)
+    if (not presentation_enabled or product.get("zero_gameplay") is True
+        or product.get("visual_unit") == "promo_or_portrait_only"
+        or any(tag.get("slot") == "presentation" and tag.get("visual_unit") == "promo_or_portrait_only"
+               for tag in raw_tags if isinstance(tag, dict))):
+        return [tag for tag in tags if tag.get("slot") != "presentation"]
+    return tags
 
 
 def _market_monthly_records(market_res: dict | None) -> list[dict]:
@@ -865,13 +907,293 @@ def _category_missing_months(monthly_rows: list[dict], entity_id: str, win_month
     return missing
 
 
+def _opportunity_report_counts(theme_tids: list[str], matrix_rows: dict,
+                               roster_by_uid: dict, corpus_by_uid: dict) -> tuple[dict, list[dict]]:
+    if len(theme_tids) == 1:
+        cells = matrix_rows.get(theme_tids[0], {}).get("cells") or {}
+        return {sg: int((cell or {}).get("count") or 0) for sg, cell in cells.items()}, []
+
+    theme_set = set(theme_tids)
+    matched_report = [
+        product for uid, product in roster_by_uid.items()
+        if product.get("in_report") is True
+        and any(tag.get("tag_id") in theme_set for tag in corpus_by_uid.get(uid, {}).get("tags") or [])
+    ]
+    counts = defaultdict(int)
+    for product in matched_report:
+        counts[product["primary_subgenre"]] += 1
+    return dict(counts), matched_report
+
+
+def _opportunity_count_claims(text: str, subgenres: dict, counts: dict):
+    groups = {sg["display_name"]: (sg_id,) for sg_id, sg in subgenres.items()}
+    non_merge = tuple(sg_id for sg_id in subgenres if sg_id != "merge")
+    groups.update(dict.fromkeys(("其他品类", "其余三类", "其余三品类", "非合成品类", "非合成"), non_merge))
+    genre = "|".join(map(re.escape, sorted(groups, key=len, reverse=True)))
+    claim = (
+        rf"((?:{genre})(?:\s*[、与和及＋+]\s*(?:{genre}))*)?\s*(?:的\s*)?报告名单\s*[：:]?\s*"
+        r"(?:合计\s*|共\s*)?(?:仅有\s*|有\s*|仅\s*)?(\d[\d,，]*|[零〇一二两三四五六七八九十百千]+)\s*款"
+    )
+    digits = {char: value for value, char in enumerate("零一二三四五六七八九")}
+    digits.update(〇=0, 两=2)
+    units = {"十": 10, "百": 100, "千": 1000}
+    for match in re.finditer(claim, text):
+        genres, number = match.groups()
+        if number[0].isdecimal():
+            actual = int(number.replace(",", "").replace("，", ""))
+        elif all(char in digits for char in number):
+            actual = int("".join(str(digits[char]) for char in number))
+        else:
+            actual, pending = 0, None
+            for char in number:
+                if char in units:
+                    actual += (1 if pending is None else pending) * units[char]
+                    pending = None
+                else:
+                    pending = digits[char]
+            actual += pending or 0
+        selected = {sg for name in re.findall(genre, genres) for sg in groups[name]} if genres else counts
+        yield genres or "", actual, sum(counts.get(sg, 0) for sg in selected)
+
+
+def _opportunity_benchmark_glue(benchmarks: list[dict], roster_by_uid: dict,
+                                corpus_by_uid: dict) -> re.Pattern | None:
+    patterns = []
+    for ref in benchmarks:
+        uid = str(ref["unified_app_id"])
+        product, tagged = roster_by_uid.get(uid, {}), corpus_by_uid.get(uid, {})
+        name = ref.get("app_name") or product.get("app_name") or tagged.get("app_name")
+        skin = ref.get("venue_skin") or tagged.get("venue_skin") or product.get("venue_skin")
+        if isinstance(name, str) and name.strip() and isinstance(skin, str) and skin.strip():
+            skin_pattern, name_pattern = (r"\s+".join(map(re.escape, value.split())) for value in (skin, name))
+            patterns.append(rf"{skin_pattern}\s*{name_pattern}")
+    return re.compile("|".join(patterns)) if patterns else None
+
+
+class _OpportunityCardText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+_OPPORTUNITY_MARKET_METRIC = (
+    r"(?:收入|营收|流水|下载量?|市占率?|市场份额|ARPU|DAU|MAU|留存率|环比|同比|绝对增量)"
+)
+_OPPORTUNITY_MARKET_NUMBER = re.compile(
+    rf"{_OPPORTUNITY_MARKET_METRIC}[^\d。！？；;]{{0,8}}\d"
+    rf"|\d[\d.,，]*\s*(?:[kmb千万亿]\s*)?(?:次\s*)?(?:{_OPPORTUNITY_MARKET_METRIC}|美元|USD)"
+    r"|(?:US\$|USD|\$)\s*\d"
+    rf"|{_OPPORTUNITY_MARKET_METRIC}[^。！？；;]{{0,8}}[零〇一二两三四五六七八九十百]+[千万亿]",
+    re.IGNORECASE,
+)
+
+
+def _opportunity_candidate_text(value) -> str:
+    clauses = re.split(r"(?<=[。！？；;!?\n])|(?<=\.)(?=\s)", str(value or ""))
+    return "".join(clause for clause in clauses if not _OPPORTUNITY_MARKET_NUMBER.search(clause)).strip()
+
+
+def _opportunity_candidate_items(items: list[str]) -> str:
+    return "".join(f'<li>{esc(text)}</li>' for item in items if (text := _opportunity_candidate_text(item)))
+
+
+SCENE_LEVELS = ("已观察事实", "转译假设", "待核问题")
+SCENE_SOURCE_PREFIX = {"商店描述句": "desc", "评论摘录": "review", "截图图序": "shot"}
+SCENE_DESC_KINDS = ("store_desc", "app_description", "description")
+SCENE_REVIEW_KINDS = ("st_review", "review", "user_review")
+SCENE_METRIC_RE = re.compile(r"(?:收入|流水|下载量?|市占率?|ARPU|DAU|MAU|留存率)[^0-9]{0,8}\d")
+SCENE_METRIC_REF_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+SCENE_SOURCE_ATTRS = ("source", "unified_app_id", "source_locator")
+SCENE_TEXT_FIELDS = {"place": "场所", "loop": "循环一句", "conflict": "冲突引子"}
+
+
+def _scene_level(text: str) -> str:
+    return text.strip().rstrip("。．.；;，,、!！?？:： ")
+
+
+def _scene_shot_indexes(uid: str, product: dict, roster_product: dict, pngs: tuple[Path, ...]) -> set[str]:
+    indexes = set()
+    for item in product.get("screenshot_review") or []:
+        if isinstance(item, dict) and item.get("screenshot_index") is not None:
+            try:
+                indexes.add(f"{int(item['screenshot_index']):02d}")
+            except (TypeError, ValueError):
+                continue
+    reviewed = product.get("screenshots_reviewed") or []
+    roster_files = roster_product.get("screenshot_files") or []
+    for entry in (*reviewed, *roster_files, *pngs):
+        name = Path(str(entry)).name
+        if uid in name and (match := re.search(r"_(\d{2})(?:\.[A-Za-z0-9]+)?$", name)):
+            indexes.add(match[1])
+    return indexes
+
+
+def _validate_scene_item(item, source_tids: set[str], fields: tuple[str, ...], field: str,
+                         roster: dict, corpus: dict, pngs: tuple[Path, ...],
+                         metric_refs: set[str] | None = None) -> None:
+    if not isinstance(item, dict):
+        raise ValueError(f"{field} 须为对象")
+    for key in ("source_tag_id", *fields, "evidence_level"):
+        value = item.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field}.{key} 须为非空字符串")
+    if item["source_tag_id"] not in source_tids:
+        raise ValueError(f"{field}.source_tag_id 须指向本行或本卡的对象操作词")
+    level = _scene_level(item["evidence_level"])
+    if level not in SCENE_LEVELS:
+        raise ValueError(f"{field}.evidence_level 须为{'／'.join(SCENE_LEVELS)}")
+    if level == "已观察事实":
+        source, uid, locator = (item.get(key) for key in SCENE_SOURCE_ATTRS)
+        if not isinstance(uid, str) or not uid.strip() or uid not in roster or uid not in corpus:
+            raise ValueError(f"{field}.unified_app_id 须同时存在于名册和语料")
+        if not isinstance(source, str) or source not in SCENE_SOURCE_PREFIX:
+            raise ValueError(f"{field}.source 须为{'／'.join(SCENE_SOURCE_PREFIX)}")
+        prefix = SCENE_SOURCE_PREFIX[source]
+        parts = locator.split(":", 2) if isinstance(locator, str) else []
+        if len(parts) != 3 or parts[:2] != [prefix, uid] or not parts[2].strip():
+            raise ValueError(f"{field}.source_locator 须使用 {prefix}:{uid}:<定位内容>")
+        rest = parts[2]
+        if prefix == "shot":
+            if not re.fullmatch(r"\d{2}_\d{2}", rest) or rest[:2] not in _scene_shot_indexes(
+                uid, corpus[uid], roster[uid], pngs
+            ):
+                raise ValueError(f"{field}.source_locator 须指向该产品的截图图序")
+        else:
+            kinds = SCENE_DESC_KINDS if prefix == "desc" else SCENE_REVIEW_KINDS
+            quote = " ".join(rest.split())
+            if not any(
+                isinstance(entry, dict) and entry.get("evidence_type") in kinds
+                and quote == " ".join(str(entry.get("evidence_quote") or "").split())
+                for bucket in ("tags", "narrative_evidence") for entry in corpus[uid].get(bucket) or []
+            ):
+                raise ValueError(f"{field}.source_locator 须与该产品对应证据的整句引文相等")
+
+    mref = item.get("metric_ref")
+    if "metric_ref" in item and (not isinstance(mref, str) or not SCENE_METRIC_REF_RE.fullmatch(mref)):
+        raise ValueError(f"{field}.metric_ref 格式无效")
+    body = " ".join(" ".join(item[key] for key in fields).split())
+    if mref is None and SCENE_METRIC_RE.search(body):
+        raise ValueError(f"{field} 出现市场读数，须填写 metric_ref")
+    if mref is not None and metric_refs is not None and mref not in metric_refs:
+        raise ValueError(f"{field}.metric_ref 未指向本卡指标：{mref!r}")
+
+
+def _load_scene_rows(path: Path, matrix: dict, roster: dict, corpus: dict, pngs: tuple[Path, ...]) -> dict:
+    if not path.exists():
+        return {}
+    doc = strip_internal_keys(read(path))
+    rows = doc.get("rows") if isinstance(doc, dict) else None
+    if not isinstance(rows, dict):
+        raise ValueError("scene_tags.json 须包含对象 rows")
+    expected = {row["tag_id"] for row in matrix["theme_rows"] if row["naming_track"] == "object_operation"}
+    if rows.keys() != expected:
+        raise ValueError(f"scene_tags.json rows 须覆盖全部对象操作行，"
+                         f"缺少 {sorted(expected - rows.keys())}，多出 {sorted(rows.keys() - expected)}")
+    for tid, items in rows.items():
+        if not isinstance(items, list) or not 2 <= len(items) <= 3:
+            raise ValueError(f"scene_tags.json rows.{tid} 须有 2–3 条标签")
+        for idx, item in enumerate(items):
+            _validate_scene_item(item, {tid}, tuple(SCENE_TEXT_FIELDS),
+                                 f"scene_tags.json rows.{tid}[{idx}]", roster, corpus, pngs)
+    return rows
+
+
+def _validate_opportunity_sections(card: dict, source_tids: set[str], refs,
+                                   roster: dict, corpus: dict, pngs: tuple[Path, ...],
+                                   oid: str | None = None) -> None:
+    groups = {key: card.get(key) for key in ("mechanism_evidence", "scene_tags")}
+    if all(items is None for items in groups.values()):
+        return
+    field = f"机会卡 {oid or card.get('opp_id') or 'unknown'}"
+    if not all(isinstance(items, list) and items for items in groups.values()):
+        raise ValueError(f"{field} 的 mechanism_evidence 与 scene_tags 须同时为非空数组")
+    if refs is not None and (not isinstance(refs, list) or not all(isinstance(ref, dict) for ref in refs)):
+        raise ValueError(f"{field} 的 metric_refs 须为对象数组")
+    metric_refs = set()
+    for idx, ref in enumerate(refs or []):
+        metric_refs.add(f"mref_{idx}")
+        for key in ("id", "ref"):
+            if key in ref:
+                value = ref[key]
+                if not isinstance(value, str) or not SCENE_METRIC_REF_RE.fullmatch(value):
+                    raise ValueError(f"{field}.metric_refs[{idx}].{key} 格式无效")
+                metric_refs.add(value)
+    for key, items in groups.items():
+        fields = ("statement",) if key == "mechanism_evidence" else tuple(SCENE_TEXT_FIELDS)
+        for idx, item in enumerate(items):
+            _validate_scene_item(item, source_tids, fields, f"{field}.{key}[{idx}]",
+                                 roster, corpus, pngs, metric_refs)
+
+
+def _scene_metric_attr(item: dict) -> str:
+    return f' data-metric-ref="{esc(item["metric_ref"])}"' if "metric_ref" in item else ""
+
+
+def _render_scene_fields(item: dict) -> str:
+    level = _scene_level(item["evidence_level"])
+    cls = ("observed", "hypothesis", "open")[SCENE_LEVELS.index(level)]
+    fields = "".join(
+        f'<div class="st-row"><span class="st-key">{esc(label)}</span>'
+        f'<span data-scene-field="{esc(label)}">{esc(item[key].strip())}</span></div>'
+        for key, label in SCENE_TEXT_FIELDS.items()
+    )
+    return (f'{fields}<div class="st-row"><span class="st-key">证据档次</span>'
+            f'<span class="st-level-{cls}" data-scene-field="证据档次">{esc(level)}</span></div>')
+
+
+def _render_scene_source(item: dict, roster: dict) -> str:
+    if _scene_level(item["evidence_level"]) != "已观察事实":
+        return ""
+    name = roster[item["unified_app_id"]]["app_name"]
+    return f'<small class="st-src">{esc(item["source"])} · {esc(name)}</small>'
+
+
+def _render_scene_preview(tid: str, items: list[dict], roster: dict) -> str:
+    opening = '<div data-scene-preview><details>'
+    if not items:
+        return (f'{opening}<summary>场景标签（待生成）</summary>'
+                '<p class="muted">本行场景标签尚未生成。</p></details></div>')
+    body = []
+    for item in items:
+        source_attrs = ""
+        if _scene_level(item["evidence_level"]) == "已观察事实":
+            source_attrs = "".join(f' data-{key.replace("_", "-")}="{esc(item[key])}"' for key in SCENE_SOURCE_ATTRS)
+        body.append(f'<li data-scene-tag="{esc(tid)}"{source_attrs}{_scene_metric_attr(item)}>'
+                    f'{_render_scene_fields(item)}{_render_scene_source(item, roster)}</li>')
+    return (f'{opening}<summary>场景标签（{len(items)} 条）</summary>'
+            f'<ul class="scene-tag-list">{"".join(body)}</ul></details></div>')
+
+
+def _render_opportunity_sections(card: dict, roster: dict) -> str:
+    if card.get("mechanism_evidence") is None:
+        return ""
+    parts = []
+    for key, heading, list_cls, item_cls in (
+        ("mechanism_evidence", "跨品类机制证据", "opp-mech-list", "opp-mech-item"),
+        ("scene_tags", "衍生场景标签", "opp-scene-list", "opp-scene-tag-item"),
+    ):
+        body = []
+        for item in card[key]:
+            content = (_render_scene_fields(item) if key == "scene_tags" else
+                       f'{esc(item["statement"].strip())}（{esc(_scene_level(item["evidence_level"]))}）')
+            body.append(f'<li class="{item_cls}" data-opportunity-candidate '
+                        f'data-source-tag-id="{esc(item["source_tag_id"])}"{_scene_metric_attr(item)}>'
+                        f'{content}{_render_scene_source(item, roster)}</li>')
+        parts.append(f'<div><h4>{heading}</h4><ul class="{list_cls}">{"".join(body)}</ul></div>')
+    return f'<div class="opp-two-part">{"".join(parts)}</div>'
+
+
 def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict, films: dict | None,
                            workspace_cfg: dict, *, preset: str, subgenres: dict,
                            blacklist_cfg: dict | None = None,
                            opportunities_enabled: bool | None = None,
                            market_res: dict | None = None,
                            subgenres_cfg: dict | None = None,
-                           win_months: list[str] | None = None) -> list[str]:
+                           win_months: list[str] | None = None,
+                           scene_pngs: tuple[Path, ...] = ()) -> list[str]:
     errors = []
     if blacklist_cfg is None:
         blacklist_cfg = read(SKILL_ROOT / "configs/tag_blacklist.json")
@@ -959,6 +1281,7 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
         req_opp_fields += ("linked_film_ids",)
 
     seen_opp_ids: set[str] = set()
+    seen_order_carriers: dict[str, str] = {}
     cat_counts = {cid: 0 for cid in cat_map["categories"]}
     for card_idx, card in enumerate(opp_cards):
         if not isinstance(card, dict):
@@ -1190,45 +1513,43 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
             if not isinstance(sgm, dict):
                 errors.append(f"机会卡 {oid}：supply_gap_metrics 须为对象")
             else:
-                bsum = sgm.get("benchmark_summary")
-                if not isinstance(bsum, str) or not bsum.strip():
-                    errors.append(f"机会卡 {oid}：supply_gap_metrics.benchmark_summary 须为非空字符串")
-                actual_merge_cnt: int | None = None
-                actual_other_cnt: int | None = None
+                counts, matched_report = _opportunity_report_counts(
+                    theme_tids, matrix_theme_rows, roster_by_uid, corpus_by_uid
+                )
+                actual_merge_cnt = counts.get("merge", 0) if counts else None
+                actual_other_cnt = sum(cnt for sg, cnt in counts.items() if sg != "merge") if counts else None
+                glued = _opportunity_benchmark_glue(benchmarks, roster_by_uid, corpus_by_uid)
+                for field, value in (("summary_line", card.get("summary_line")),
+                                     ("supply_gap_metrics.benchmark_summary", sgm.get("benchmark_summary"))):
+                    if not isinstance(value, str):
+                        continue
+                    for genres, actual, expected in _opportunity_count_claims(value, subgenres, counts):
+                        if actual != expected:
+                            errors.append(
+                                f"机会卡 {oid}：{field} 的{genres}报告名单手写值 {actual} 款与重算值 {expected} 款不符"
+                            )
+                    if glued and (match := glued.search(value)):
+                        errors.append(f"机会卡 {oid}：{field} 包装名与产品名粘连「{match[0]}」")
+
                 actual_other_rev: Decimal | None = None
                 if len(theme_tids) == 1:
                     mrow = matrix_theme_rows.get(theme_tids[0])
                     if mrow is not None:
                         mcells = mrow.get("cells") or {}
-                        actual_merge_cnt = int((mcells.get("merge") or {}).get("count") or 0)
-                        actual_other_cnt = sum(
-                            int((cell or {}).get("count") or 0) for sg, cell in mcells.items() if sg != "merge"
-                        )
                         actual_other_rev = sum(
                             (Decimal(str(0 if (cell or {}).get("revenue_6m_usd") is None else (cell or {}).get("revenue_6m_usd")))
                              for sg, cell in mcells.items() if sg != "merge"),
                             Decimal("0"),
                         )
-                elif len(theme_tids) > 1:
-                    theme_set = set(theme_tids)
-                    matched_report = []
-                    for uid, rp in roster_by_uid.items():
-                        if rp.get("in_report") is not True:
-                            continue
-                        tp = corpus_by_uid.get(uid) or {}
-                        if any(t.get("tag_id") in theme_set for t in (tp.get("tags") or [])):
-                            matched_report.append(rp)
-                    actual_merge_cnt = sum(1 for rp in matched_report if rp.get("primary_subgenre") == "merge")
-                    actual_other_cnt = sum(1 for rp in matched_report if rp.get("primary_subgenre") != "merge")
-                    if market_res is not None:
-                        sgm_midx = MarketIndex(market_res)
-                        rev_total = Decimal("0")
-                        for rp in matched_report:
-                            if rp.get("primary_subgenre") != "merge":
-                                _, rv = sgm_midx.total_tok("product", rp["entity_id"], "revenue")
-                                if rv is not None:
-                                    rev_total += Decimal(str(rv))
-                        actual_other_rev = rev_total
+                elif len(theme_tids) > 1 and market_res is not None:
+                    sgm_midx = MarketIndex(market_res)
+                    rev_total = Decimal("0")
+                    for rp in matched_report:
+                        if rp.get("primary_subgenre") != "merge":
+                            _, rv = sgm_midx.total_tok("product", rp["entity_id"], "revenue")
+                            if rv is not None:
+                                rev_total += Decimal(str(rv))
+                    actual_other_rev = rev_total
 
                 if "merge_count" in sgm and actual_merge_cnt is not None:
                     mc_val = sgm["merge_count"]
@@ -1304,6 +1625,15 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
                             f"merge_count={merge_cnt}, other_cnt={other_cnt}, signal_code={sig_code!r}"
                         )
             elif cat_id == "cross_genre_derivative":
+                try:
+                    _validate_opportunity_sections(
+                        card, {tid for tid in theme_tids if theme_tracks.get(tid) == "object_operation"},
+                        sgm.get("metric_refs") if isinstance(sgm, dict) else None,
+                        roster_by_uid, corpus_by_uid, scene_pngs,
+                        oid=oid,
+                    )
+                except ValueError as exc:
+                    errors.append(str(exc))
                 raw_title = card.get("title")
                 title_str = raw_title.strip() if isinstance(raw_title, str) else ""
                 if len(re.sub(r"\s+", "", title_str)) < 4 or "×" in title_str:
@@ -1329,42 +1659,63 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
             oc = card.get("order_carrier")
             if not isinstance(oc, str) or not oc.strip():
                 errors.append(f"机会卡 {oid} 缺少非空字符串 order_carrier")
+            else:
+                carrier = "".join(char for char in oc if not char.isspace() and not category(char).startswith("P"))
+                if carrier in seen_order_carriers:
+                    errors.append(f"机会卡 {seen_order_carriers[carrier]} 与 {oid} 的 order_carrier 撞车")
+                else:
+                    seen_order_carriers[carrier] = oid
+            waist_uids = {
+                str(product["unified_app_id"])
+                for tid in theme_tids if tid in matrix_theme_rows
+                for product in matrix_theme_rows[tid]["cells"].get("merge", {}).get("waist_products", [])
+            }
+            waist_field = f"机会卡 {oid} 的 merge_waist_counterexamples"
             ce_list = card.get("merge_waist_counterexamples")
-            if not isinstance(ce_list, list) or not ce_list:
-                errors.append(f"机会卡 {oid} 的 merge_waist_counterexamples 须为非空对象数组")
+            if not isinstance(ce_list, list):
+                errors.append(f"{waist_field} 须为数组")
+            elif not ce_list:
+                empty_note = card.get("merge_waist_counterexamples_note")
+                if waist_uids:
+                    errors.append(f"{waist_field} 须至少引用一个目标行的名单外合成产品")
+                elif not isinstance(empty_note, str) or not empty_note.strip():
+                    errors.append(f"{waist_field} 为空时须填写非空 merge_waist_counterexamples_note")
             else:
                 for ce_idx, ce in enumerate(ce_list):
+                    ref_field = f"{waist_field}[{ce_idx}]"
                     if not isinstance(ce, dict):
-                        errors.append(f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 须为对象")
+                        errors.append(f"{ref_field} 须为对象")
                         continue
                     ce_note = ce.get("note")
                     if not isinstance(ce_note, str) or not ce_note.strip():
-                        errors.append(f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}].note 须为非空字符串")
+                        errors.append(f"{ref_field}.note 须为非空字符串")
                     raw_ce_uid = ce.get("unified_app_id")
-                    if raw_ce_uid is not None and not isinstance(raw_ce_uid, str):
-                        errors.append(
-                            f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}].unified_app_id 须为字符串"
-                        )
-                        ce_uid = ""
-                    else:
-                        ce_uid = raw_ce_uid.strip() if isinstance(raw_ce_uid, str) else ""
-                    if ce_uid:
-                        ce_prod = roster_by_uid.get(ce_uid)
-                        if ce_prod is None:
-                            errors.append(
-                                f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 产品 {ce_uid!r} 不在名册中"
-                            )
-                        elif ce_prod.get("primary_subgenre") != "merge":
-                            errors.append(
-                                f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 产品 {ce_uid!r} "
-                                f"primary_subgenre={ce_prod.get('primary_subgenre')!r}，须为 'merge'"
-                            )
-                    raw_ce_name = ce.get("app_name")
-                    has_ce_name = isinstance(raw_ce_name, str) and bool(raw_ce_name.strip())
-                    if not ce_uid and not has_ce_name:
-                        errors.append(
-                            f"机会卡 {oid} 的 merge_waist_counterexamples[{ce_idx}] 须至少提供有效 unified_app_id 或非空 app_name"
-                        )
+                    if not isinstance(raw_ce_uid, str) or not raw_ce_uid.strip():
+                        errors.append(f"{ref_field}.unified_app_id 须为非空字符串")
+                        continue
+                    ce_uid = raw_ce_uid.strip()
+                    ce_prod = roster_by_uid.get(ce_uid)
+                    if ce_prod is None:
+                        errors.append(f"{ref_field} 产品 {ce_uid!r} 不在名册中")
+                    elif ce_prod.get("primary_subgenre") != "merge":
+                        errors.append(f"{ref_field} 产品 {ce_uid!r} 的 primary_subgenre 须为 'merge'")
+                    elif ce_uid not in waist_uids:
+                        errors.append(f"{ref_field} 产品 {ce_uid!r} 不在目标行 merge.waist_products")
+
+            analogy_field = f"机会卡 {oid} 的 analogy_counterexamples"
+            analogies = card.get("analogy_counterexamples", [])
+            if not isinstance(analogies, list):
+                errors.append(f"{analogy_field} 须为数组")
+            else:
+                for idx, ref in enumerate(analogies):
+                    ref_field = f"{analogy_field}[{idx}]"
+                    if not isinstance(ref, dict) or not all(
+                        isinstance(ref.get(key), str) and ref[key].strip()
+                        for key in ("unified_app_id", "borrowable_point", "difference")
+                    ):
+                        errors.append(f"{ref_field} 须填写非空 unified_app_id、borrowable_point 和 difference")
+                    elif ref["unified_app_id"].strip() in waist_uids:
+                        errors.append(f"{ref_field}.unified_app_id 不得出现在目标行 merge.waist_products")
             afq = card.get("audience_fit_questions")
             valid_afq = (
                 (isinstance(afq, str) and bool(afq.strip()))
@@ -1528,13 +1879,15 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
         raise ValueError("; ".join(track_errors))
     sig_map = blacklist_cfg["opportunity_policy"]["matrix_signals"]
     vocab_map = {v["tag_id"]: v for v in corpus["vocab"]}
-    prod_map = {str(p["unified_app_id"]): p for p in roster["products"] if p.get("in_report") is True}
+    prod_map = {str(p["unified_app_id"]): p for p in roster["products"]}
     enabled_sgs = subgenres_cfg["presets"][preset]["enabled_subgenres"]
+    presentation_enabled = blacklist_cfg["presentation_policy"].get("enabled", False)
 
     rows_by_axis = {"theme_primary": [], "presentation": []}
     pair_counts = defaultdict(list)
 
     tag_hits = defaultdict(lambda: defaultdict(list))
+    waist_hits = defaultdict(dict)
     seen_tag_sg_uids: set[tuple[str, str, str]] = set()
     seen_pair_uids: set[tuple[str, str, str]] = set()
     for tp in corpus["products"]:
@@ -1543,8 +1896,14 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
         if not rp:
             continue
         sg = rp["primary_subgenre"]
+        tags = _matrix_product_tags(tp, presentation_enabled)
+        if rp.get("in_report") is False:
+            for tag in tags:
+                waist_hits[tag["tag_id"], sg][uid] = rp
+        if rp.get("in_report") is not True:
+            continue
         t_primary, t_pres = None, None
-        for t in _dedup_product_tags(tp.get("tags")):
+        for t in tags:
             tid = t["tag_id"]
             if t.get("slot") == "theme_primary" and t_primary is None:
                 t_primary = tid
@@ -1559,7 +1918,7 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
 
     for v in corpus["vocab"]:
         axis = v["axis"]
-        if axis not in rows_by_axis:
+        if axis not in rows_by_axis or (axis == "presentation" and not presentation_enabled):
             continue
         tid = v["tag_id"]
         cells = {}
@@ -1570,21 +1929,46 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
             prods = sorted(tag_hits[tid].get(sg, []), key=lambda pr: _product_rev_sort_key(pr, market_idx))
             prods_by_sg[sg] = prods
             rev_sum = 0.0
+            ranked, offlist = [], []
             for pr in prods:
                 _, rv = market_idx.total_tok("product", pr["entity_id"], "revenue")
                 if rv is not None:
                     rev_sum += rv
+                if axis == "theme_primary":
+                    rank = int(pr["subgenre_rank"]) if pr.get("subgenre_rank") is not None else None
+                    item = {"unified_app_id": pr["unified_app_id"], "app_name": pr["app_name"],
+                            "revenue_6m_usd": rv}
+                    if rank is not None and rank <= 10:
+                        ranked.append(dict(item, subgenre_rank=rank))
+                    elif rank is None or rank > 30:
+                        offlist.append(dict(
+                            item, roles=pr.get("roles") or [],
+                            revenue_6m_usd=round(rv, 2) if rv is not None else 0.0,
+                        ))
             cnt = len(prods)
             total_cnt += cnt
             if sg != "merge":
                 other_rev += rev_sum
             heat = "absent" if cnt == 0 else "singleton" if cnt == 1 else "moderate" if cnt <= 3 else "crowded"
+            waist = sorted(
+                waist_hits[tid, sg].values(),
+                key=lambda p: (int(p["subgenre_rank"]) if p.get("subgenre_rank") is not None else 9999,
+                               str(p["unified_app_id"])),
+            )
             cells[sg] = {
                 "count": cnt,
                 "revenue_6m_usd": round(rev_sum, 2),
                 "exemplars": [{"unified_app_id": p["unified_app_id"], "app_name": p["app_name"]} for p in prods[:2]],
+                "waist_products": [{"unified_app_id": p["unified_app_id"], "app_name": p["app_name"]} for p in waist],
                 "heat_level": heat,
             }
+            if axis == "theme_primary":
+                cells[sg].update(
+                    report_products=sorted(ranked, key=lambda p: p["subgenre_rank"]),
+                    offlist_report_products=offlist,
+                    report_count=len(ranked),
+                    top30_count=len(ranked) + len(waist),
+                )
         merge_prods = prods_by_sg.get("merge", [])
         merge_count = (cells.get("merge") or {}).get("count", 0)
         other_cnt = total_cnt - merge_count
@@ -1596,6 +1980,8 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
             "tag_id": tid, "label_zh": v["label_zh"], "total_count": total_cnt,
             "cells": cells, "signal_code": sig, "signal_label": sig_lbl,
         })
+        if axis == "theme_primary":
+            rows_by_axis[axis][-1]["naming_track"] = theme_tracks[tid]
 
     for ax in rows_by_axis:
         rows_by_axis[ax].sort(key=lambda r: (-r["total_count"], r["tag_id"]))
@@ -1618,9 +2004,11 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
     }
 
 
-def _validate_matrix_cells(matrix: dict, expected: dict, *, preset: str = "full") -> None:
+def _validate_matrix_cells(matrix: dict, expected: dict, *, preset: str = "full",
+                           presentation_enabled: bool = True) -> None:
     tolerance = Decimal("0.01")
-    for section in ("theme_rows", "presentation_rows"):
+    sections = ("theme_rows", "presentation_rows") if presentation_enabled else ("theme_rows",)
+    for section in sections:
         actual_rows = matrix.get(section) or []
         by_tag = {row.get("tag_id"): row for row in actual_rows}
         if len(by_tag) != len(actual_rows) or by_tag.keys() != {row["tag_id"] for row in expected[section]}:
@@ -1686,16 +2074,20 @@ def _opportunity_title(card: dict, vocab_map: dict, parent_labels: dict,
 
 
 def _render_opportunity_labels(card: dict, vocab_map: dict, parent_labels: dict,
-                               blacklist_cfg: dict | None = None) -> tuple[str, str, str]:
+                               blacklist_cfg: dict | None = None, *,
+                               show_presentation: bool = True) -> tuple[str, str, str]:
     target_tags = [vocab_map[tid] for tid in card["target_tag_ids"]]
-    title = _opportunity_title(card, vocab_map, parent_labels, blacklist_cfg)
-    raw_rec = card.get("recommended_presentation")
-    presentation = raw_rec.strip() if isinstance(raw_rec, str) else ""
-    term = vocab_map.get(presentation)
-    if term is not None:
-        presentation = term["label_zh"] if term.get("axis") == "presentation" else ""
-    if not presentation:
-        presentation = "、".join(tag["label_zh"] for tag in target_tags if tag["axis"] == "presentation")
+    title = _opportunity_candidate_text(_opportunity_title(card, vocab_map, parent_labels, blacklist_cfg))
+    presentation = ""
+    if show_presentation:
+        raw_rec = card.get("recommended_presentation")
+        presentation = raw_rec.strip() if isinstance(raw_rec, str) else ""
+        term = vocab_map.get(presentation)
+        if term is not None:
+            presentation = term["label_zh"] if term.get("axis") == "presentation" else ""
+        if not presentation:
+            presentation = "、".join(tag["label_zh"] for tag in target_tags if tag["axis"] == "presentation")
+    presentation = _opportunity_candidate_text(presentation)
     presentation_line = f'<p class="opp-pres-line"><strong>建议呈现</strong>：{esc(presentation)}</p>' if presentation else ""
     pills = "".join(
         _render_tag_pill(
@@ -1703,6 +2095,7 @@ def _render_opportunity_labels(card: dict, vocab_map: dict, parent_labels: dict,
             parent_labels.get(tag.get("parent_domain")) if tag["axis"] == "theme_primary" else None,
         )
         for tag in target_tags
+        if show_presentation or tag["axis"] != "presentation"
     )
     return f"<h3>{esc(title)}</h3>", presentation_line, pills
 
@@ -1741,6 +2134,7 @@ def _gameplay_evidence(tagged: dict) -> tuple[str, bool]:
 
 def cmd_build(args) -> int:
     workspace_cfg, subgenres_cfg, blacklist_cfg = load_configs()
+    presentation_enabled = blacklist_cfg["presentation_policy"].get("enabled", False)
     out_dir = Path(args.out_dir).resolve()
     run_state = read(out_dir / "research/run_state.json")
     preset = args.preset or run_state["preset"]
@@ -1756,20 +2150,40 @@ def cmd_build(args) -> int:
     open_l1 = _open_gap_ids(gaps, "L1")
     if open_l1:
         raise ValueError(f"unclosed L1 gaps: {', '.join(open_l1)}")
-    open_l2 = _open_gap_ids(gaps, "L2")
-    opportunities_enabled = bool(preset_cfg.get("enable_opportunity_cards")) and not open_l2
+    open_l2 = list(_open_gaps(gaps, "L2"))
+    core_gaps, presentation_gaps, unscoped_l2_ids = [], [], []
+    for gap in open_l2:
+        claims = gap.get("affected_claim_types")
+        if isinstance(claims, str):
+            claims = [claims]
+        if not _is_nonempty_gap_value(claims):
+            unscoped_l2_ids.append(gap["gap_id"])
+            core_gaps.append(gap)
+        elif isinstance(claims, list) and all(
+            isinstance(claim, str) and claim.strip() in L2_PRESENTATION_CLAIMS for claim in claims
+        ):
+            presentation_gaps.append(gap)
+        else:
+            core_gaps.append(gap)
+    show_presentation = presentation_enabled and not presentation_gaps
     market_res = read(data_dir / "market_result.json")
     roster = strip_internal_keys(read(out_dir / "research/data/product_roster.json"))
     corpus = strip_internal_keys(read(out_dir / "research/data/tagged_corpus.json"))
+    scene_tags_path = data_dir / "scene_tags.json"
     opp_path = data_dir / "opportunities.json"
     opps = strip_internal_keys(read(opp_path)) if opp_path.is_file() else {}
     opps["cards"] = opps.get("cards") or []
-    if open_l2 and opps["cards"]:
-        raise ValueError(f"unclosed L2 gaps block opportunity cards and matrix signals: {', '.join(open_l2)}")
+    if unscoped_l2_ids and opps["cards"]:
+        raise ValueError(f"unclosed L2 gaps block opportunity cards and matrix signals: {', '.join(unscoped_l2_ids)}")
+    opportunities_enabled = (
+        bool(preset_cfg.get("enable_opportunity_cards"))
+        and not core_gaps
+        and (not open_l2 or bool(opps["cards"]))
+    )
     if not opportunities_enabled:
         opps["cards"] = []
     films = None
-    if enable_film_refs:
+    if enable_film_refs and (opportunities_enabled or preset == "pilot"):
         films = strip_internal_keys(read(data_dir / "film_refs.json"))
         films["films"] = films.get("films") or []
         if not opportunities_enabled:
@@ -1780,9 +2194,10 @@ def cmd_build(args) -> int:
 
     midx = MarketIndex(market_res)
     expected = _build_default_matrix(roster, corpus, midx, subgenres_cfg, preset, blacklist_cfg)
-    if matrix_path.is_file():
+    matrix_exists = matrix_path.exists()
+    if matrix_exists:
         matrix = strip_internal_keys(read(matrix_path))
-        _validate_matrix_cells(matrix, expected, preset=preset)
+        _validate_matrix_cells(matrix, expected, preset=preset, presentation_enabled=presentation_enabled)
     matrix = expected
     matrix_signals = {
         row["tag_id"]: (row["signal_code"], row["signal_label"])
@@ -1790,13 +2205,17 @@ def cmd_build(args) -> int:
         for row in expected[section]
     }
 
+    scene_pngs = ()
+    if scene_tags_path.exists() or any(c.get("scene_tags") for c in opps["cards"] if isinstance(c, dict)):
+        scene_pngs = tuple(path for folder in ("screenshots", "media")
+                           for path in (out_dir / "research" / folder).rglob("*.png"))
     v_errors = validate_stage3_inputs(roster, corpus, matrix, opps, films, workspace_cfg,
                                       preset=preset, subgenres=subgenres_cfg["subgenres"],
                                       blacklist_cfg=blacklist_cfg,
                                       opportunities_enabled=opportunities_enabled,
                                       market_res=market_res,
                                       subgenres_cfg=subgenres_cfg,
-                                      win_months=win_months)
+                                      win_months=win_months, scene_pngs=scene_pngs)
     if v_errors:
         raise ValueError("stage3 validation failed: " + "; ".join(v_errors))
 
@@ -1889,6 +2308,29 @@ def cmd_build(args) -> int:
     # prod_by_uid 是报告名单（in_report: true），产品卡、新品卡、矩阵供给格、筛选器、
     # 覆盖率与命中反链都只读这一份。
     all_prod_by_uid = {str(p["unified_app_id"]): p for p in roster["products"]}
+    cross_genre_annotations = _cross_genre_annotations(subgenres_cfg["subgenres"])
+    cross_genre_by_scope = {
+        (sg_id, annotation["tag_id"]): annotation
+        for annotation in cross_genre_annotations for sg_id in annotation["apply_to_subgenres"]
+    }
+    cross_genre_notes = defaultdict(list)
+    cross_genre_card_badges = defaultdict(list)
+    for uid, product in all_prod_by_uid.items():
+        fusion_ids = set(_fusion_tag_ids(tag_prod_map.get(uid, {})))
+        for annotation in cross_genre_annotations:
+            tid = annotation["tag_id"]
+            note = ""
+            if (tid in fusion_ids and tid in vocab_map
+                and product.get("primary_subgenre") in annotation["apply_to_subgenres"]):
+                cross_genre_card_badges[uid].append(_cross_genre_badge(tid, annotation["card_badge"]))
+                note = annotation["primary_subgenre_note"]
+            elif tid not in fusion_ids and _matches_cross_genre_anchor(product, annotation):
+                note = str(annotation.get("missing_tag_note") or "").strip()
+                warning = f'跨品类融合告警：{product["app_name"]}（unified_app_id={uid}）缺少 fusion_secondary 标签 {tid}'
+                print(" ".join(warning.splitlines()), file=sys.stderr)
+            if note:
+                cross_genre_notes[uid].append(f'<li><strong>跨品类口径注记</strong>：{esc(note)}</li>')
+    scene_rows = _load_scene_rows(scene_tags_path, matrix, all_prod_by_uid, tag_prod_map, scene_pngs)
     prod_by_uid = {uid: p for uid, p in all_prod_by_uid.items() if p.get("in_report") is True}
     pool_hit_counts = defaultdict(int)
     seen_pool_hits: set[tuple[str, str]] = set()
@@ -1912,7 +2354,7 @@ def cmd_build(args) -> int:
     main_card_roles = {"top10_revenue", "download_supplement", "whitelist_exception"}
     # 链接判据：目标卡片存在才出 <a href="#…">，否则按纯文本渲染产品名。
     # 产品卡只在主榜卡角色且所属品类已启用时渲染；新品卡只为 is_new_release 渲染；
-    # 发现池腰部产品两者皆无，指向它们的链接会悬空。
+    # 发现池第十一到三十名的非报告产品两者皆无，指向它们的链接会悬空。
     prod_card_eids = {p["entity_id"] for p in prod_by_uid.values()
                       if not main_card_roles.isdisjoint(p["roles"]) and p["primary_subgenre"] in enabled_sgs}
     new_card_eids = {p["entity_id"] for p in prod_by_uid.values() if p.get("is_new_release")}
@@ -2005,11 +2447,12 @@ def cmd_build(args) -> int:
             for a in ads
         )
         geo = f'<li><strong>地区属性</strong>：{esc(product["geo_note"])}</li>' if product.get("cn_ios_only") else ""
+        cross_genre_note = "".join(cross_genre_notes.get(str(product["unified_app_id"]), ()))
         dates = "".join(f'<li><strong>{label}</strong>：{esc(value)}</li>' for label, value in _launch_dates(product))
         shots, _ = screenshot_evidence[str(product["unified_app_id"])]
         return (
             '<details class="card-details"><summary>查看打标依据与产品信息</summary>'
-            f'<ul>{tags}<li><strong>截图说明</strong>：{esc(shots)}</li>{geo}{dates}</ul>'
+            f'<ul>{tags}<li><strong>截图说明</strong>：{esc(shots)}</li>{geo}{cross_genre_note}{dates}</ul>'
             + (f'<div class="sub-block"><strong>叙事证据</strong><ul>{narrative}</ul></div>' if narrative else "")
             + (f'<div class="sub-block"><strong>次选排除理由</strong><ul>{excluded}</ul></div>' if excluded else "")
             + (f'<div class="sub-block"><strong>买量辅证</strong><ul>{ad_html}</ul></div>' if ad_html else "")
@@ -2029,7 +2472,7 @@ def cmd_build(args) -> int:
             best_sg_id, best_sg_qoq = sg_id, qval
 
     # Sidebar
-    film_nav = '<li><a href="#sec-films">5. 影视参考</a></li>' if enable_film_refs else ""
+    film_nav = '<li><a href="#sec-films">5. 影视参考</a></li>' if films is not None else ""
     sg_nav_links = []
     for sg_id in all_sgs:
         sg_name = subgenres_cfg["subgenres"][sg_id]["display_name"]
@@ -2065,6 +2508,7 @@ def cmd_build(args) -> int:
     best_sg_name = subgenres_cfg["subgenres"][best_sg_id]["display_name"]
     overview_outcome = (
         "本次为合成试点，暂不提供立项机会卡" if preset == "pilot"
+        else "立项机会卡已暂停发布" if open_l2 and not opportunities_enabled
         else f"整理出 {len(opps['cards'])} 条候选方向"
     )
     if films is not None:
@@ -2075,8 +2519,18 @@ def cmd_build(args) -> int:
     )
 
     opp_summary_cards = []
+    opportunity_summaries = {}
+    opportunity_theme_rows = {row["tag_id"]: row for row in matrix["theme_rows"]}
     for c in opps["cards"]:
-        title_html, presentation_line, pills = _render_opportunity_labels(c, vocab_map, parent_labels, blacklist_cfg)
+        theme_tids = [tid for tid in c["target_tag_ids"] if vocab_map[tid]["axis"] == "theme_primary"]
+        counts, _ = _opportunity_report_counts(theme_tids, opportunity_theme_rows, all_prod_by_uid, tag_prod_map)
+        merge_count = counts.get("merge", 0)
+        other_count = sum(counts.values()) - merge_count
+        summary = f"合成报告名单 {merge_count} 款，其他品类报告名单 {other_count} 款。"
+        opportunity_summaries[c["opp_id"]] = summary
+        title_html, presentation_line, pills = _render_opportunity_labels(
+            c, vocab_map, parent_labels, blacklist_cfg, show_presentation=show_presentation
+        )
         cat_id, cat_label = _resolve_opportunity_category(c, opp_cat_map)
         if cat_id is None:
             cat_id = str(c.get("opportunity_type") or "unknown").strip()
@@ -2087,7 +2541,7 @@ def cmd_build(args) -> int:
             f'<a class="opp-jump" href="#opp-{esc(c["opp_id"])}">查看详情 →</a></div>'
             f'{title_html}{presentation_line}'
             f'<div class="pill-row">{pills}</div>'
-            f'<p>{esc(c.get("summary_line") or c["supply_gap_metrics"].get("benchmark_summary", ""))}</p>'
+            f'<p>{esc(summary)}</p>'
             f'</article>'
         )
 
@@ -2170,7 +2624,7 @@ def cmd_build(args) -> int:
             f'data-tag-id="{esc(v["tag_id"])}" aria-pressed="false">{esc(v["label_zh"])}</button>'
             for axis in ("theme_primary", "presentation", "fusion_secondary")
             for v in corpus["vocab"]
-            if v["axis"] == axis
+            if v["axis"] == axis and (presentation_enabled or axis != "presentation")
         )
         js_toolbar = (
             '<div class="dashboard-filter-bar">'
@@ -2245,10 +2699,12 @@ def cmd_build(args) -> int:
             publisher_html = f'<div class="card-pub">{publisher}</div>' if publisher else ""
             pills = _render_product_tag_pills(tp)
 
+            fusion_badges = "".join(cross_genre_card_badges.get(uid, ()))
             cards_html.append(
                 f'<article id="prod-{esc(eid)}" class="product-card" {_product_card_attrs(p, tp, pr_rv)}>'
                 f'<div class="card-top">{_product_icon(p)}'
-                f'<div class="card-id"><div class="card-badges"><span class="rank-badge">{esc(rank_badge)}</span>{extra_badge}</div>'
+                f'<div class="card-id"><div class="card-badges"><span class="rank-badge">{esc(rank_badge)}</span>'
+                f'{extra_badge}{fusion_badges}</div>'
                 f'<h4 title="{esc(p["app_name"])}">{esc(p["app_name"])}</h4>'
                 f'{publisher_html}</div></div>'
                 f'<div class="mini-kpi-row">'
@@ -2272,10 +2728,14 @@ def cmd_build(args) -> int:
                 f'<td>{pills}</td></tr>'
             )
 
+        scope_note = str(sg_cfg.get("cross_genre_scope_note") or "").strip()
+        scope_note_html = (
+            f'<p class="scope-pill" data-cross-genre-note="{esc(sg_id)}">{esc(scope_note)}</p>' if scope_note else ""
+        )
         tab_panels.append(
             f'<div id="panel-{esc(sg_id)}" class="tab-panel panel-{esc(sg_id)}">'
             f'<div class="subgenre-head"><div><h3>{esc(sg_cfg["display_name"])}</h3>'
-            f'<p class="muted">{esc(sg_cfg["public_definition"])}</p></div>'
+            f'<p class="muted">{esc(sg_cfg["public_definition"])}</p>{scope_note_html}</div>'
             f'<div class="sg-kpis"><span>近 6 个月净收入：{sg_r6}</span><span>近 3 个月净收入环比：{sg_qoq}</span><span>市场 CR10：{sg_cr10}</span></div></div>'
             f'{"".join(charts_in_panel)}'
             f'<div class="product-grid">{"".join(cards_html)}</div>'
@@ -2330,7 +2790,8 @@ def cmd_build(args) -> int:
             f'{publisher_html}'
             f'<div class="card-badges">'
             f'<span class="badge">{esc(subgenres_cfg["subgenres"][p["primary_subgenre"]]["display_name"])}</span>'
-            f'<span class="badge badge-muted">{esc(stage_badge)}</span>{boundary_badge}{jump}</div></div></div>'
+            f'<span class="badge badge-muted">{esc(stage_badge)}</span>{boundary_badge}'
+            f'{"".join(cross_genre_card_badges.get(uid, ()))}{jump}</div></div></div>'
             f'<div class="new-metrics">{date_html}'
             f'<span>近 3 个月净收入：{r3_rev}</span><span>累计下载量：{lifetime_reading}</span>'
             f'<span>近3月收入增量：{rev_d}</span><span>近3月下载增量：{dl_d}</span></div>'
@@ -2371,47 +2832,57 @@ def cmd_build(args) -> int:
     vs_field = str(vs_policy.get("field_name") or "venue_skin")
     vs_label = str(vs_policy.get("display_label_zh") or "具体包装")
     legacy_domain_map = blacklist_cfg.get("legacy_domain_id_map") or {}
-    matrix_cols = 1 + len(all_sgs) + int(opportunities_enabled)
 
+    def _matrix_parent_domain(tid: str) -> str | None:
+        pd = vocab_map[tid].get("parent_domain")
+        return legacy_domain_map.get(pd, pd) if isinstance(pd, str) else None
+
+    venue_domains = {
+        _matrix_parent_domain(row["tag_id"])
+        for row in matrix["theme_rows"] if row["naming_track"] == "venue_loop"
+    }
     report_cell_prods = defaultdict(list)
-    waist_cell_prods = defaultdict(list)
     seen_report_cell_uids: set[tuple[str, str, str]] = set()
-    seen_waist_cell_uids: set[tuple[str, str, str]] = set()
     for tp in corpus["products"]:
         uid = str(tp["unified_app_id"])
-        rp = all_prod_by_uid.get(uid)
+        rp = prod_by_uid.get(uid)
         if not rp:
             continue
         sg = rp["primary_subgenre"]
-        if rp.get("in_report") is True:
-            target_map, seen_set = report_cell_prods, seen_report_cell_uids
-        elif rp.get("in_report") is False:
-            target_map, seen_set = waist_cell_prods, seen_waist_cell_uids
-        else:
-            continue
-        for t in _dedup_product_tags(tp.get("tags")):
+        for t in _matrix_product_tags(tp, presentation_enabled):
             tid = t["tag_id"]
-            if (tid, sg, uid) not in seen_set:
-                seen_set.add((tid, sg, uid))
-                target_map[(tid, sg)].append(rp)
+            if (tid, sg, uid) not in seen_report_cell_uids:
+                seen_report_cell_uids.add((tid, sg, uid))
+                report_cell_prods[(tid, sg)].append(rp)
     for key in report_cell_prods:
         report_cell_prods[key].sort(key=lambda pr: _product_rev_sort_key(pr, midx))
-    for key in waist_cell_prods:
-        waist_cell_prods[key].sort(
-            key=lambda p: (p.get("subgenre_rank") if p.get("subgenre_rank") is not None else 9999, str(p["unified_app_id"]))
-        )
 
-    def _report_role_badge(product: dict) -> str:
+    # Partition roster order without changing the order within either group.
+    row_scene_words: dict[str, dict[str, None]] = defaultdict(dict)
+    discovery_only_uids = (uid for uid in all_prod_by_uid if uid not in prod_by_uid)
+    for uid in (*prod_by_uid, *discovery_only_uids):
+        product = tag_prod_map.get(uid) or {}
+        skin = str(product.get(vs_field) or "").strip()
+        if not skin or skin == "—":
+            continue
+        for tag in _matrix_product_tags(product, presentation_enabled):
+            tid = tag["tag_id"]
+            if (vocab_map.get(tid) or {}).get("axis") == "theme_primary":
+                row_scene_words[tid].setdefault(skin, None)
+
+    def _report_role_badge(product: dict, *, offlist: bool = False) -> str:
         roles = product.get("roles") or []
-        if "top10_revenue" in roles:
+        if not offlist and "top10_revenue" in roles:
             return f"主榜 #{product['subgenre_rank']}" if product.get("subgenre_rank") is not None else "主榜"
         if product.get("is_new_release") or "new_release" in roles:
+            if offlist:
+                return "近一年新品"
             return f"新品 #{product['new_release_rank']}" if product.get("new_release_rank") is not None else "新品"
         if "whitelist_exception" in roles:
             return "白名单特例"
         if "download_supplement" in roles:
             return "下载增补"
-        return f"#{product['subgenre_rank']}" if product.get("subgenre_rank") is not None else "报告样本"
+        return f"#{product['subgenre_rank']}" if not offlist and product.get("subgenre_rank") is not None else "报告样本"
 
     def _orth_axis_label(tp: dict, current_axis: str) -> str:
         other_axis = "presentation" if current_axis == "theme_primary" else "theme_primary"
@@ -2430,35 +2901,69 @@ def cmd_build(args) -> int:
             return f"{intensity} · {motif}"
         return intensity or motif or "—"
 
-    def _render_cell_detail_item(product: dict, current_axis: str, *, is_waist: bool) -> str:
+    def _render_cell_detail_item(product: dict, current_axis: str, *, is_waist: bool = False,
+                                 drill_group: str = "") -> str:
         uid = str(product["unified_app_id"])
         tp = tag_prod_map.get(uid) or {}
         vs_val = str(tp.get(vs_field) or "").strip() or "—"
-        orth_label = _orth_axis_label(tp, current_axis)
+        orth_label = _orth_axis_label(tp, current_axis) if show_presentation else ""
         narrative_text = _narrative_summary(tp)
+        attrs = ""
+        offlist = not is_waist and drill_group == "offlist"
         if is_waist:
             w_rank = product.get("subgenre_rank")
-            rank_badge = f"腰部 #{w_rank}" if w_rank is not None else "腰部"
+            rank_badge = f"#{w_rank}" if w_rank is not None else "—"
+            if current_axis == "presentation":
+                rank_badge = f"腰部 #{w_rank}" if w_rank is not None else "腰部"
             head_parts = (
                 f'<span class="rank-badge">{esc(rank_badge)}</span> '
                 f'<span class="cd-waist-name">{esc(product["app_name"])}</span>'
             )
         else:
-            rank_badge = _report_role_badge(product)
+            rank_badge = _report_role_badge(product, offlist=offlist)
+            name = product["app_name"]
             pub = _publisher_name(product)
+            if drill_group:
+                attrs = f' data-product-id="{esc(uid)}"'
+            if drill_group == "ranked":
+                rank = int(product["subgenre_rank"])
+                attrs += f' data-rank="{rank}"'
+                rank_badge = f"#{rank}"
+            if offlist:
+                name, pub, vs_val, orth_label, narrative_text = [
+                    re.sub(r"(?<!&)#(?=\d)", "", value)
+                    for value in (name, pub, vs_val, orth_label, narrative_text)
+                ]
             pub_html = f' <span class="cd-pub">{pub}</span>' if pub else ""
-            rev_tok = midx.total_tok("product", product["entity_id"], "revenue", digits=2, divisor=1_000_000, suffix="M USD")[0]
+            rev_tok = midx.total_tok(
+                "product", product["entity_id"], "revenue",
+                divisor=1_000_000 if not drill_group else 1, suffix="M USD" if not drill_group else "USD",
+            )[0]
             head_parts = (
                 f'<span class="rank-badge">{esc(rank_badge)}</span> '
-                f'{_product_link(product)}{pub_html} '
+                f'{_product_link(product, display=name)}{pub_html} '
                 f'<span class="cd-rev">{rev_tok}</span>'
             )
+        orth_tag = f'<span class="cd-orth-tag">{esc(orth_label)}</span>' if show_presentation else ""
+        fusion_html = []
+        if current_axis != "presentation":
+            for tid in _fusion_tag_ids(tp):
+                if tid not in vocab_map:
+                    continue
+                annotation = cross_genre_by_scope.get((product.get("primary_subgenre"), tid))
+                badge = annotation["detail_badge"] if annotation else ""
+                label = vocab_map[tid]["label_zh"]
+                if offlist:
+                    badge, label = (re.sub(r"(?<!&)#(?=\d)", "", value) for value in (badge, label))
+                if annotation:
+                    fusion_html.append(_cross_genre_badge(tid, badge))
+                fusion_html.append(_render_tag_pill(tid, label, "fusion_secondary"))
         return (
-            f'<li>'
+            f'<li{attrs}>'
             f'<div class="cd-item-main">{head_parts}</div>'
             f'<div class="cd-item-meta">'
             f'<span class="cd-venue-skin"><small>{esc(vs_label)}</small>{esc(vs_val)}</span>'
-            f'<span class="cd-orth-tag">{esc(orth_label)}</span>'
+            f'{orth_tag}{"".join(fusion_html)}'
             f'<span class="cd-narrative">{esc(narrative_text)}</span>'
             f'</div>'
             f'</li>'
@@ -2471,7 +2976,8 @@ def cmd_build(args) -> int:
             return _product_link(product, prefer_new=prefer_new, display=name, short=True, title=True)
         return f'<span title="{esc(name)}">{esc(clean_item_name(name, 22))}</span>'
 
-    def _render_matrix_rows(rows: list[dict], with_signal: bool = True) -> str:
+    def _render_matrix_rows(rows: list[dict], columns: list[str], matrix_cols: int,
+                            *, scene_preview: bool = False) -> str:
         out = []
         for r in rows:
             tid = r["tag_id"]
@@ -2479,9 +2985,7 @@ def cmd_build(args) -> int:
             axis = tag_entry["axis"]
             tag_label_zh = r.get("label_zh") or tag_entry["label_zh"]
             if axis == "theme_primary":
-                pd_raw = tag_entry.get("parent_domain")
-                pd_norm = legacy_domain_map.get(pd_raw, pd_raw) if isinstance(pd_raw, str) else pd_raw
-                parent_lbl = parent_labels.get(pd_norm)
+                parent_lbl = parent_labels.get(_matrix_parent_domain(tid))
                 full_tag_label = f"{parent_lbl} › {tag_label_zh}" if parent_lbl else tag_label_zh
             else:
                 full_tag_label = tag_label_zh
@@ -2489,18 +2993,20 @@ def cmd_build(args) -> int:
             pool_hits = pool_hit_counts.get(tid, 0)
             label_html = _render_tag_pill(tid, tag_label_zh, axis)
             if not report_hits and pool_hits:
-                label_html += f' <span class="badge badge-muted">仅腰部发现（发现池 {pool_hits} 款）</span>'
+                label_html += f' <span class="badge badge-muted">仅十一到三十名发现（发现池 {pool_hits} 款）</span>'
+            scene_words = row_scene_words.get(tid)
+            if axis == "theme_primary" and scene_words:
+                chips = "".join(f'<span class="row-scene-chip">{esc(word)}</span>' for word in scene_words)
+                label_html += f'<div class="row-scene-chips">{chips}</div>'
             tds = [f'<td>{label_html}</td>']
             detail_rows = []
-            for sg_id in all_sgs:
-                if sg_id not in enabled_sgs:
-                    tds.append('<td class="heat-missing missing" data-status="missing">待四品类全量扩充</td>')
-                    continue
-                c = (r.get("cells") or {}).get(sg_id) or {"count": 0, "revenue_6m_usd": 0, "exemplars": [], "heat_level": "absent"}
-                cnt = int(c.get("count", 0))
-                rev_m = float(c.get("revenue_6m_usd", 0)) / 1_000_000
+            for sg_id in columns:
+                c = r["cells"][sg_id]
+                cnt = c["count"]
+                revenue = c["revenue_6m_usd"]
+                rev_m = revenue / 1_000_000
                 cell_prods = report_cell_prods.get((tid, sg_id), [])
-                waist_prods = waist_cell_prods.get((tid, sg_id), [])
+                waist_prods = [all_prod_by_uid[str(ref["unified_app_id"])] for ref in c.get("waist_products", [])]
                 w_cnt = len(waist_prods)
                 if cnt > 0:
                     if len(cell_prods) != cnt:
@@ -2513,49 +3019,75 @@ def cmd_build(args) -> int:
                     expected_rev = Decimal(str(c.get("revenue_6m_usd", 0)))
                     if abs(rev_sum - expected_rev) > Decimal("0.01"):
                         raise ValueError(f"matrix cell {tid}/{sg_id}: detail revenue {rev_sum} != {expected_rev}")
-                detail_id = f"cd-{tid}--{sg_id}"
-                if cnt == 0 and w_cnt == 0:
-                    tds.append('<td class="heat-absent">—</td>')
-                elif cnt == 0 and w_cnt > 0:
+                detail_id = esc(f"cd-{tid}--{sg_id}")
+                td = f'<td class="heat-{esc(c["heat_level"])}" data-subgenre="{esc(sg_id)}">'
+                waist_class = " is-waist-only" if cnt == 0 and w_cnt else ""
+                drill_open = f'<a class="cell-drill{waist_class}" href="#{detail_id}" aria-controls="{detail_id}">'
+                drill_end = ' <span class="drill-arrow" aria-hidden="true"></span></a>'
+                ex_links = "、".join(_render_matrix_exemplar(ex) for ex in c["exemplars"])
+                exemplar_html = f'<br><small class="cell-exemplars">{ex_links}</small>' if ex_links else ""
+                if axis == "theme_primary":
+                    n, m = c["top30_count"], c["report_count"]
+                    if not (n or m or revenue or c["offlist_report_products"] or w_cnt):
+                        tds.append(f'{td}<span class="heat-absent" data-market-empty>—</span></td>')
+                        continue
                     tds.append(
-                        f'<td class="heat-absent"><span class="waist-only-summary">— '
-                        f'<a class="cell-drill is-waist-only" href="#{esc(detail_id)}" aria-controls="{esc(detail_id)}">'
-                        f'腰部 {w_cnt} <span class="drill-arrow" aria-hidden="true">▾</span></a></span></td>'
+                        f'{td}<div data-capsule>{drill_open}TOP30 {n} 款（其中报告 {m} 款）{drill_end}</div>'
+                        f'<span data-revenue data-metric data-metric-ref="matrix.{esc(tid)}.{esc(sg_id)}.revenue_6m_usd">'
+                        f'US$ {revenue:,.2f}</span>{exemplar_html}</td>'
                     )
+                    ranked_items = "".join(
+                        _render_cell_detail_item(prod_by_uid[str(p["unified_app_id"])], axis, drill_group="ranked")
+                        for p in c["report_products"]
+                    )
+                    offlist_items = "".join(
+                        _render_cell_detail_item(prod_by_uid[str(p["unified_app_id"])], axis, drill_group="offlist")
+                        for p in c["offlist_report_products"]
+                    )
+                    report_list_html = (
+                        f'<ol class="cd-list" data-drill-ranked>{ranked_items}</ol>'
+                        '<div data-drill-offlist><p class="cd-sec-title">TOP30 之外值得关注</p>'
+                        f'<ul class="cd-list">{offlist_items}</ul></div>'
+                    )
+                    revenue_label = f"US$ {revenue:,.2f}"
+                    waist_title = f"发现池第十一到三十名参照 {w_cnt} 款"
                 else:
-                    ex_links = "、".join(_render_matrix_exemplar(ex) for ex in (c.get("exemplars") or [])[:2])
-                    tds.append(
-                        f'<td class="heat-{esc(c.get("heat_level","absent"))}">'
-                        f'<span class="cell-summary"><a class="cell-drill" href="#{esc(detail_id)}" aria-controls="{esc(detail_id)}">'
-                        f'{cnt} 款 <span class="drill-arrow" aria-hidden="true">▾</span></a> · ${rev_m:.1f}M</span>'
-                        f'<br><small class="cell-exemplars">{ex_links}</small></td>'
-                    )
-                if cnt > 0 or w_cnt > 0:
-                    waist_meta = f" · 腰部参照 {w_cnt} 款" if w_cnt else ""
+                    if not (cnt or w_cnt):
+                        tds.append(f'{td}—</td>')
+                        continue
+                    if waist_class:
+                        tds.append(f'{td}<span class="waist-only-summary">— {drill_open}腰部 {w_cnt}{drill_end}</span></td>')
+                    else:
+                        tds.append(
+                            f'{td}<span class="cell-summary">{drill_open}{cnt} 款{drill_end} · ${rev_m:.1f}M</span>'
+                            f'{exemplar_html}</td>'
+                        )
                     report_list_html = (
                         '<ul class="cd-list">'
-                        + "".join(_render_cell_detail_item(cp, axis, is_waist=False) for cp in cell_prods)
+                        + "".join(_render_cell_detail_item(cp, axis) for cp in cell_prods)
                         + "</ul>"
                         if cnt > 0 else ""
                     )
-                    waist_block_html = (
-                        '<div class="cd-waist-block">'
-                        f'<p class="cd-waist-title">发现池腰部参照 {w_cnt} 款（不计入本格款数与收入）</p>'
-                        '<ul class="cd-list is-waist">'
-                        + "".join(_render_cell_detail_item(wp, axis, is_waist=True) for wp in waist_prods)
-                        + "</ul></div>"
-                        if w_cnt > 0 else ""
-                    )
-                    detail_rows.append(
-                        f'<tr id="{esc(detail_id)}" class="cell-detail">'
-                        f'<td colspan="{matrix_cols}" class="cell-detail-td"><div class="cd-inner">'
-                        f'<div class="cd-head"><div><strong class="cd-title">{esc(full_tag_label)} × {esc(comparison_names[sg_id])}</strong> '
-                        f'<span class="cd-meta">报告名单 {cnt} 款 · ${rev_m:.1f}M{waist_meta}</span></div>'
-                        f'<a class="cd-close" href="#mx-r-{esc(tid)}">收起</a></div>'
-                        f'{report_list_html}{waist_block_html}'
-                        f'</div></td></tr>'
-                    )
-            if with_signal:
+                    revenue_label = f"${rev_m:.1f}M"
+                    waist_title = f"发现池腰部参照 {w_cnt} 款"
+                waist_block_html = (
+                    '<div class="cd-waist-block">'
+                    f'<p class="cd-waist-title">{waist_title}（单列参照，收入按报告名单核算）</p>'
+                    '<ul class="cd-list is-waist">'
+                    + "".join(_render_cell_detail_item(wp, axis, is_waist=True) for wp in waist_prods)
+                    + "</ul></div>"
+                    if w_cnt else ""
+                )
+                detail_rows.append(
+                    f'<tr id="{detail_id}" class="cell-detail">'
+                    f'<td colspan="{matrix_cols}" class="cell-detail-td"><div class="cd-inner">'
+                    f'<div class="cd-head"><div><strong class="cd-title">{esc(full_tag_label)} × {esc(comparison_names[sg_id])}</strong> '
+                    f'<span class="cd-meta">报告名单 {cnt} 款 · {revenue_label}</span></div>'
+                    f'<a class="cd-close" href="#mx-r-{esc(tid)}">收起</a></div>'
+                    f'{report_list_html}{waist_block_html}'
+                    f'</div></td></tr>'
+                )
+            if opportunities_enabled:
                 signal_code, signal_label = matrix_signals[tid]
                 if signal_code != "derivative_ref" and not report_hits and pool_hits:
                     signal_code, signal_label = "niche_watch", sig_map["niche_watch"]
@@ -2564,23 +3096,33 @@ def cmd_build(args) -> int:
                 if opening:
                     signal_html = f'<span class="sig-main">{signal_html}</span><span class="sig-sub">{esc(opening + sub)}</span>'
                 tds.append(f'<td><span class="signal-badge sig-{esc(signal_code)}">{signal_html}</span></td>')
-            out.append(f'<tr id="mx-r-{esc(tid)}" class="matrix-row">' + "".join(tds) + "</tr>")
+            if scene_preview:
+                tds.append(f'<td>{_render_scene_preview(tid, scene_rows.get(tid, []), all_prod_by_uid)}</td>')
+            out.append(f'<tr id="mx-r-{esc(tid)}" class="matrix-row" data-tag-id="{esc(tid)}">' + "".join(tds) + "</tr>")
             out.extend(detail_rows)
         return "".join(out)
 
-    pair_rows = []
-    for pair in matrix.get("pairs") or []:
-        exemplars = "、".join(_render_matrix_exemplar(p) for p in (pair.get("products") or [])[:4])
-        pair_rows.append(
-            f'<tr><td>{_render_tag_pill(pair["theme_tag_id"], pair["theme_label"], "theme_primary")}</td>'
-            f'<td>{_render_tag_pill(pair["presentation_tag_id"], pair["presentation_label"], "presentation")}</td>'
-            f'<td class="num">{pair["count"]}</td><td>{exemplars}</td></tr>'
-        )
+    pair_block = ""
+    if show_presentation and matrix["pairs"]:
+        pair_rows = []
+        for pair in matrix["pairs"]:
+            exemplars = "、".join(_render_matrix_exemplar(p) for p in (pair.get("products") or [])[:4])
+            pair_rows.append(
+                f'<tr><td>{_render_tag_pill(pair["theme_tag_id"], pair["theme_label"], "theme_primary")}</td>'
+                f'<td>{_render_tag_pill(pair["presentation_tag_id"], pair["presentation_label"], "presentation")}</td>'
+                f'<td class="num">{pair["count"]}</td><td>{exemplars}</td></tr>'
+            )
+        pair_block = f"""<details class="info-fold"><summary>查看「主题材 × 呈现」二元组合频次对照表（{len(pair_rows)} 组）</summary>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>主题材</th><th>呈现形式</th><th>命中款数</th><th>代表产品</th></tr></thead>
+    <tbody>{''.join(pair_rows)}</tbody></table></div>
+  </details>"""
 
     film_titles = {f["film_id"]: f["title_zh"] for f in films["films"]} if films is not None else {}
     opp_detail_cards = []
     for c in opps["cards"]:
-        title_html, presentation_line, pills = _render_opportunity_labels(c, vocab_map, parent_labels, blacklist_cfg)
+        title_html, presentation_line, pills = _render_opportunity_labels(
+            c, vocab_map, parent_labels, blacklist_cfg, show_presentation=show_presentation
+        )
         cat_id, cat_label = _resolve_opportunity_category(c, opp_cat_map)
         if cat_id is None:
             cat_id = str(c.get("opportunity_type") or "unknown").strip()
@@ -2589,12 +3131,10 @@ def cmd_build(args) -> int:
         for mr in (c["supply_gap_metrics"].get("metric_refs") or []):
             tok = metric_token(mr["json_pointer"], mr.get("match", {}), digits=mr.get("digits", 2),
                                divisor=mr.get("divisor", 1), suffix=mr.get("suffix", ""))
-            mref_html.append(f'<li>{esc(mr.get("label","参考指标"))}：{tok}</li>')
+            label = _opportunity_candidate_text(mr.get("label")) or "参考指标"
+            mref_html.append(f'<li>{esc(label)}：{tok}</li>')
         nr = c["new_release_validation"]
-        benchmarks = [
-            ref if isinstance(ref, dict) else {"unified_app_id": ref}
-            for ref in c.get("benchmark_products") or []
-        ]
+        benchmarks = c["benchmark_products"]
         new_refs = [
             ref if isinstance(ref, dict) else {"unified_app_id": ref}
             for ref in nr.get("linked_new_app_ids") or []
@@ -2604,17 +3144,21 @@ def cmd_build(args) -> int:
             for ref in [*benchmarks, *new_refs]
         )
         category_badges = "".join(f'<span class="badge">{esc(comparison_names[sg_id])}</span>' for sg_id in categories)
+        benchmark_genres = "、".join(dict.fromkeys(comparison_names[ref["subgenre_id"]] for ref in benchmarks))
+        benchmark_summary = f'{opportunity_summaries[c["opp_id"]]}标杆来自{benchmark_genres}。'
         benchmark_links = "、".join(_render_matrix_exemplar(ref) for ref in benchmarks)
         benchmark_row = f'<p><strong>标杆产品</strong>：{benchmark_links}</p>' if benchmark_links else ""
         new_links = "、".join(_render_matrix_exemplar(ref, prefer_new=True) for ref in new_refs)
         new_suffix = f" {new_links}" if new_links else ""
         derived_space_html = ""
+        two_part_html = ""
         if cat_id == "cross_genre_derivative":
-            derived_space = str(c.get("derived_merge_space") or "").strip()
+            derived_space = _opportunity_candidate_text(c.get("derived_merge_space"))
             if derived_space:
                 derived_space_html = f'<p class="opp-space-line"><strong>衍生二合空间命题</strong>：{esc(derived_space)}</p>'
-        fit_li = "".join(f'<li>{esc(x)}</li>' for x in _merge_fit_conditions(c))
-        order_carrier = str(c.get("order_carrier") or "").strip()
+            two_part_html = _render_opportunity_sections(c, all_prod_by_uid)
+        fit_li = _opportunity_candidate_items(_merge_fit_conditions(c))
+        order_carrier = _opportunity_candidate_text(c.get("order_carrier"))
         order_carrier_block = (
             f'<div><strong>订单载体设想</strong><p>{esc(order_carrier)}</p></div>'
             if order_carrier else ""
@@ -2629,10 +3173,10 @@ def cmd_build(args) -> int:
                 ce_name_html = _product_link(ce_prod)
             else:
                 ce_name_html = esc(str(ce.get("app_name") or ce_uid or "未登记产品").strip())
-            ce_note = str(ce.get("note") or "").strip()
-            waist_ce_items.append(f'<li>{ce_name_html}：{esc(ce_note)}</li>')
+            ce_note = _opportunity_candidate_text(ce.get("note"))
+            waist_ce_items.append(f'<li>{ce_name_html}：{esc(ce_note)}</li>' if ce_note else f'<li>{ce_name_html}</li>')
         waist_ce_li = "".join(waist_ce_items)
-        cost_li = "".join(f'<li>{esc(x)}</li>' for x in (c.get("counterexamples_and_costs") or []))
+        cost_li = _opportunity_candidate_items(c["counterexamples_and_costs"])
         aud_raw = c.get("audience_fit_questions")
         if isinstance(aud_raw, list):
             aud_items = [str(x).strip() for x in aud_raw if isinstance(x, str) and x.strip()]
@@ -2640,14 +3184,11 @@ def cmd_build(args) -> int:
             aud_items = [aud_raw.strip()]
         else:
             aud_items = []
-        aud_li = "".join(f'<li>{esc(x)}</li>' for x in aud_items)
+        aud_li = _opportunity_candidate_items(aud_items)
         aud_block = f'<div><strong>欧美 35+ 女性受众契合疑问</strong><ul>{aud_li}</ul></div>' if aud_li else ""
-        act_li = "".join(f'<li>{esc(x)}</li>' for x in c["min_validation_actions"])
-        angles = c.get("research_angles")
-        angles_block = ""
-        if angles:
-            angles_li = "".join(f'<li>{esc(angle)}</li>' for angle in angles)
-            angles_block = f'<div><strong>用研调研方向建议</strong><ul>{angles_li}</ul></div>'
+        act_li = _opportunity_candidate_items(c["min_validation_actions"])
+        angles_li = _opportunity_candidate_items(c.get("research_angles") or [])
+        angles_block = f'<div><strong>用研调研方向建议</strong><ul>{angles_li}</ul></div>' if angles_li else ""
         film_row = ""
         if films is not None:
             film_links = " ".join(
@@ -2655,17 +3196,17 @@ def cmd_build(args) -> int:
                 for fid in c["linked_film_ids"]
             )
             film_row = f'<div class="film-link-row">{film_links}</div>'
-        opp_detail_cards.append(
+        detail_card = (
             f'<article id="opp-{esc(c["opp_id"])}" class="opp-detail-card">'
             f'<div class="opp-detail-head"><span class="badge badge-opp badge-opp-{esc(cat_id)}">{esc(cat_label)}</span>'
             f'{category_badges}{title_html}</div>'
             f'{presentation_line}'
             f'<div class="pill-row">{pills}</div>'
-            f'{derived_space_html}'
-            f'<p>{esc(c["supply_gap_metrics"].get("benchmark_summary",""))}</p>'
+            f'{derived_space_html}{two_part_html}'
+            f'<p>{esc(benchmark_summary)}</p>'
             f'{benchmark_row}'
             + (f'<ul class="metric-ref-list">{"".join(mref_html)}</ul>' if mref_html else "")
-            + f'<p class="nr-val"><strong>近一年新品表现</strong>：{esc(nr.get("note",""))}{new_suffix}</p>'
+            + f'<p class="nr-val"><strong>近一年新品表现</strong>：{esc(_opportunity_candidate_text(nr.get("note")))}{new_suffix}</p>'
             f'<details class="card-details"><summary>适配要点、主要风险与前置验证</summary>'
             f'<div class="opp-cols"><div><strong>合成适配要点</strong><ul>{fit_li}</ul></div>'
             f'{order_carrier_block}'
@@ -2674,23 +3215,33 @@ def cmd_build(args) -> int:
             f'<div><strong>立项前验证建议</strong><ol>{act_li}</ol></div>{angles_block}</div>'
             f'{film_row}</details></article>'
         )
+        glued = _opportunity_benchmark_glue(benchmarks, all_prod_by_uid, tag_prod_map)
+        if glued:
+            body = _OpportunityCardText()
+            body.feed(detail_card)
+            body.close()
+            if match := glued.search("".join(body.parts)) or glued.search(" ".join(body.parts)):
+                raise ValueError(f'机会卡 {c["opp_id"]}：合并正文包装名与产品名粘连「{match[0]}」')
+        opp_detail_cards.append(detail_card)
 
     matrix_note = "（试点模式展示合成供给密度，其余三品类待全量扩充）" if preset == "pilot" else ""
-    if preset == "pilot":
-        matrix_sample = (
-            f"本矩阵的 {len(prod_by_uid)} 款样本为合成单品类冻结样本，覆盖主榜前 10、下载增补位与近一年新品的并集，"
-            "点击单元格内「N 款 ▾」胶囊可在行下展开产品明细（含具体包装、另一主轴与叙事信息）。"
-        )
-    else:
-        matrix_sample = (
-            f"本矩阵以 {len(roster['products'])} 款标签发现池收敛词表，本表的 {len(prod_by_uid)} 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，"
-            "各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，点击单元格内「N 款 ▾」或「腰部 N ▾」胶囊可在行下展开多格并行对照，查看具体包装与发现池腰部参照（腰部产品不计入供给款数与净收入）；"
-            "仅在发现池命中、报告名单零命中的词条保留观察行并旁注「仅腰部发现」，业态空间轨状态锁定「需求存疑（样本待观察）」，对象操作轨维持「仅作衍生参考」；"
-            "「供给不足（合成空白）」仅表示报告名单内无对应产品，不代表市场腰部无供给。"
-        )
+    matrix_sample_intro = (
+        f"本矩阵的 {len(prod_by_uid)} 款样本覆盖合成品类主榜前 10 与近一年新品的并集（试点模式不含下载增补位与白名单特例）。"
+        if preset == "pilot" else
+        f"本矩阵的 {len(prod_by_uid)} 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集。"
+    )
+    matrix_sample = (
+        matrix_sample_intro +
+        "点击胶囊可在行下展开主榜前十报告产品与榜外报告产品的明细，查看具体包装和叙事信息。"
+        "仅在发现池命中的词条保留观察行，旁注「仅十一到三十名发现」。"
+    )
+    if preset != "pilot":
         matrix_sample += comparison_scope_note
-    subgenre_th = "".join(f'<th>{esc(comparison_names[s])}</th>' for s in all_sgs)
     signal_th = '<th>合成供给状态</th>' if opportunities_enabled else ""
+    presentation_signal_note = (
+        '呈现轴仅按报告名单适用后五档（供给充足〔合成扎堆／合成常规〕、供给不足〔合成空白／合成偏少〕、需求存疑〔样本待观察〕），不套用「仅作衍生参考」与单品「供给充足」。'
+        if show_presentation else ""
+    )
     matrix_signal_note = (
         '<p class="muted matrix-signal-note">合成供给状态判据（仅按报告名单核算，主题材按业态空间轨与对象操作轨分别判级）：'
         '<strong>仅作衍生参考</strong>指对象操作轨主题材（不论合成或他类命中多少），作为跨品类机制与体验参照不直接判作空白；'
@@ -2698,57 +3249,115 @@ def cmd_build(args) -> int:
         '<strong>供给不足（合成偏少）</strong>指业态空间轨合成 1 款（非主榜前 10 单品）且其余三类合计至少 2 款；'
         '<strong>供给充足</strong>指业态空间轨合成仅命中 1 款且该单品已入合成主榜前 10（合成主榜前 10 单品验证）；'
         '<strong>供给充足（合成常规／合成扎堆）</strong>分别指合成命中 2 款、3 款及以上；'
-        '<strong>需求存疑（样本待观察）</strong>指业态空间轨未达上述验证门槛（含仅腰部发现观察行），'
+        '<strong>需求存疑（样本待观察）</strong>指业态空间轨未达上述验证门槛（含仅十一到三十名发现观察行），'
         '他类尚未跑通，不直接作蓝海推荐。'
-        '呈现轴仅按报告名单适用后五档（供给充足〔合成扎堆／合成常规〕、供给不足〔合成空白／合成偏少〕、需求存疑〔样本待观察〕），不套用「仅作衍生参考」与单品「供给充足」。</p>'
+        f'{presentation_signal_note}</p>'
     ) if opportunities_enabled else ""
-    theme_groups = defaultdict(list)
-    for row in matrix.get("theme_rows", []):
-        pd = vocab_map[row["tag_id"]].get("parent_domain")
-        pd = legacy_domain_map.get(pd, pd) if isinstance(pd, str) else pd
-        theme_groups[pd].append(row)
-
     domain_order = [d["id"] for d in blacklist_cfg["primary_domains"]]
-    ordered_domains = [*domain_order, *(pd for pd in theme_groups if pd not in domain_order)]
-    theme_parts = []
-    for parent_domain in ordered_domains:
-        rows = theme_groups.get(parent_domain)
-        if not rows:
-            continue
-        if parent_domain in parent_labels:
-            theme_parts.append(
-                f'<tr class="group-divider"><td colspan="{matrix_cols}">{esc(parent_labels[parent_domain])}</td></tr>'
-            )
-        theme_parts.append(_render_matrix_rows(rows, opportunities_enabled))
+
+    def _render_matrix_table(table_id: str, axis_attr: str, caption: str, rows: list[dict],
+                             *, track: str = "", note: str = "") -> str:
+        columns = [
+            sg for sg in enabled_sgs
+            if any(c["count"] > 0 or c["revenue_6m_usd"] > 0 or c["waist_products"]
+                   or c.get("top30_count", 0) > 0 or c.get("report_count", 0) > 0
+                   or c.get("offlist_report_products") for c in (row["cells"][sg] for row in rows))
+        ]
+        scene_preview = track == "object_operation"
+        matrix_cols = 1 + len(columns) + int(opportunities_enabled) + int(scene_preview)
+        subgenre_th = "".join(f'<th data-subgenre="{esc(sg)}">{esc(comparison_names[sg])}</th>' for sg in columns)
+        scene_th = "<th>场景标签</th>" if scene_preview else ""
+        body = []
+        if track:
+            theme_groups = defaultdict(list)
+            for row in rows:
+                pd = _matrix_parent_domain(row["tag_id"])
+                theme_groups[pd].append(row)
+            for pd in (*domain_order, *(pd for pd in theme_groups if pd not in domain_order)):
+                if pd not in theme_groups:
+                    continue
+                if pd in parent_labels:
+                    badge = (
+                        ' <span class="badge badge-muted domain-no-anchor">本期无场所锚点</span>'
+                        if track == "object_operation" and pd not in venue_domains else ""
+                    )
+                    body.append(
+                        f'<tr class="group-divider"><td colspan="{matrix_cols}">'
+                        f'{esc(parent_labels[pd])}{badge}</td></tr>'
+                    )
+                body.append(_render_matrix_rows(theme_groups[pd], columns, matrix_cols, scene_preview=scene_preview))
+        else:
+            body.append(_render_matrix_rows(rows, columns, matrix_cols))
+        note_html = f'<p class="muted matrix-table-note">{esc(note)}</p>' if note else ""
+        return (
+            '<div class="table-wrap matrix-wrap">'
+            f'<table id="{table_id}" class="data-table matrix-table" {axis_attr}>'
+            f'<caption>{caption}</caption>'
+            f'<thead><tr><th>标签</th>{subgenre_th}{signal_th}{scene_th}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table>{note_html}</div>'
+        )
+
+    matrix_denominator_note = (
+        "胶囊「TOP30 N 款（其中报告 M 款）」中，N 合计主榜前十报告产品与发现池第十一至第三十名的非报告产品。"
+        "M 为 N 内已入报告名单的前十款数。"
+        + ("近 6 个月 ST 净收入按完整报告名单核算，含 TOP30 之外的近一年新品（试点模式不含下载增补位、白名单特例与合成供给状态列）。"
+           if preset == "pilot" else
+           "近 6 个月 ST 净收入与合成供给状态按完整报告名单核算，含 TOP30 之外的新品、下载增补位与白名单特例。")
+    )
+    matrix_tables = []
+    for letter, track, title in (
+        ("a", "venue_loop", "有明确的经营建设或养成要素的游戏"),
+        ("b", "object_operation", "有明确的重复操作对象但无明确外围场景的游戏"),
+    ):
+        caption = f'<span class="mx-cap-no">表 2.1{letter}</span><span class="mx-cap-title">{title}</span>'
+        rows = [row for row in matrix["theme_rows"] if row["naming_track"] == track]
+        note = matrix_denominator_note
+        if track == "object_operation":
+            note += "场景标签为 AI 发散成果，仅供参考。"
+        matrix_tables.append(_render_matrix_table(f"matrix-21{letter}", f'data-matrix-table="{track}"',
+                                                  caption, rows, track=track, note=note))
+    if show_presentation and matrix["presentation_rows"]:
+        matrix_tables.append(_render_matrix_table("matrix-presentation", 'data-axis="presentation"',
+                                                  "呈现轴（Presentation）", matrix["presentation_rows"]))
 
     opp_block = "".join(opp_detail_cards) if opportunities_enabled else _opportunity_placeholder(preset_cfg, bool(open_l2))
     opp_intro = (
         '<p class="muted">围绕合成立项筛选供给不足或已获跨品类验证的一级 › 二级题材，供用研团队锁定下一步具体调研方向。</p>'
         if opportunities_enabled else ""
     )
+
+    def pause_notes(entries, paused_content):
+        notes = []
+        for gap in entries:
+            reason = gap.get("missing_evidence")
+            if not _is_nonempty_gap_value(reason):
+                claims = gap.get("affected_claim_types")
+                reason = claims if _is_nonempty_gap_value(claims) else "缺项未声明受影响的判断。"
+            scope = gap.get("allowed_release_scope")
+            details = " ".join(
+                _gap_cell(_gap_value_with_names(value, all_prod_by_uid))
+                for value in (reason, scope) if _is_nonempty_gap_value(value)
+            )
+            notes.append(f'<p class="muted">缺项 {esc(gap["gap_id"])} 暂停发布{paused_content}。{details}</p>')
+        return "".join(notes)
+
+    presentation_pause = (
+        pause_notes(presentation_gaps, "呈现矩阵、主题材 × 呈现组合及建议呈现") if presentation_enabled else ""
+    )
+    opportunity_pause = pause_notes(core_gaps, "机会卡与矩阵供给信号")
+    matrix_axes = "按主题材与呈现两段" if show_presentation else "按主题材"
     sec2_html = f"""<section id="sec-matrix" class="dash-section">
   <h2>2. 标签分布矩阵与立项方向</h2>
   <h3 class="subsec-title">2.1 跨品类标签供给矩阵</h3>
-  <p class="muted">按主题材与呈现两段展示各品类覆盖度与 6 个月 ST 净收入合计{esc(matrix_note)}。</p>
-  <div class="table-wrap matrix-wrap">
-    <table class="data-table matrix-table">
-      <thead><tr><th>标签</th>{subgenre_th}{signal_th}</tr></thead>
-      <tbody>
-        <tr class="group-divider"><td colspan="{matrix_cols}">一、主题材轴（Theme Primary）</td></tr>
-        {''.join(theme_parts)}
-        <tr class="group-divider"><td colspan="{matrix_cols}">二、呈现轴（Presentation）</td></tr>
-        {_render_matrix_rows(matrix.get('presentation_rows', []), opportunities_enabled)}
-      </tbody>
-    </table>
-  </div>
+  <p class="muted">{matrix_axes}展示各品类覆盖度与 6 个月 ST 净收入合计{esc(matrix_note)}。</p>
+  {presentation_pause}
+  {''.join(matrix_tables)}
   <p class="muted">{matrix_sample}</p>
   {matrix_signal_note}
-  <details class="info-fold"><summary>查看「主题材 × 呈现」二元组合频次对照表（{len(matrix.get('pairs') or [])} 组）</summary>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>主题材</th><th>呈现形式</th><th>命中款数</th><th>代表产品</th></tr></thead>
-    <tbody>{''.join(pair_rows)}</tbody></table></div>
-  </details>
+  {pair_block}
   <h3 class="subsec-title">2.2 立项方向候选</h3>
   {opp_intro}
+  {opportunity_pause}
   <div class="opp-detail-grid">{opp_block}</div>
 </section>"""
 
@@ -2850,6 +3459,9 @@ def cmd_build(args) -> int:
     )
     qc_readings = []
     for label, key, threshold_key in qc_metrics:
+        if key == "presentation_agreement" and not presentation_enabled:
+            qc_readings.append(f'{label}：<strong>未启用</strong>')
+            continue
         value = qc_sum.get(key)
         reading = f"{value:.1%}" if value is not None else "—"
         threshold = f"（门槛 ≥{qc_thresholds[threshold_key]:.0%}）" if threshold_key else ""
@@ -2882,6 +3494,8 @@ def cmd_build(args) -> int:
 
     qc_axes = (("theme", "主题材"), ("presentation", "呈现"), ("fusion", "融合"),
                ("narrative_intensity", "叙事强度"))
+    if not presentation_enabled:
+        qc_axes = tuple(axis for axis in qc_axes if axis[0] != "presentation")
 
     def _qc_label(value) -> str:
         return esc(vocab_map.get(value, {}).get("label_zh", value) if value is not None else "—")
@@ -2909,7 +3523,7 @@ def cmd_build(args) -> int:
                            "narrative_intensity": "叙事强度", "narrative_motif": "叙事类型"}
     collision_items = []
     for axis, pairs in (qc_sum.get("colliding_pairs_by_axis") or {}).items():
-        if pairs:
+        if pairs and (presentation_enabled or axis != "presentation"):
             pair_info = "、".join(
                 f'{" ↔ ".join(_qc_label(value) for value in pair.split(" <-> "))}（{esc(count)} 次）'
                 for pair, count in pairs.items()
@@ -3073,6 +3687,10 @@ def cmd_build(args) -> int:
         "charts": charts_manifest,
     }
     di_path = out_dir / "research/delivery-input.json"
+    if not matrix_exists:
+        matrix_json = json.dumps(matrix, ensure_ascii=False, indent=2, allow_nan=False)
+        with matrix_path.open("x", encoding="utf-8") as matrix_file:
+            matrix_file.write(matrix_json)
     write(di_path, delivery_input)
 
     print(json.dumps({

@@ -63,6 +63,20 @@ def _main_tags(product):
     return [tag for tag in product.get("tags") or [] if tag.get("slot") != NARRATIVE_AXIS]
 
 
+def _active_slots(cfg):
+    slots = cfg["slots"]["axes"]
+    if cfg["presentation_policy"].get("enabled", False):
+        return slots
+    return {axis: rule for axis, rule in slots.items() if axis != "presentation"}
+
+
+def _active_tag_limits(cfg, active_slots):
+    slots = cfg["slots"]
+    limits = slots["pass2_final_tags_per_product"]
+    inactive = [rule for axis, rule in slots["axes"].items() if axis not in active_slots]
+    return tuple(int(limits[bound]) - sum(int(rule[bound]) for rule in inactive) for bound in ("min", "max"))
+
+
 def _narrative_values(product):
     values = []
     if product.get(NARRATIVE_AXIS) not in (None, ""):
@@ -677,6 +691,7 @@ def _validate_vocab(args):
         _validate_gap_register(args, errors)
 
     policy = cfg["presentation_policy"]
+    presentation_enabled = policy.get("enabled", False)
     axis_frozen = policy.get("axis_frozen") is True
     frozen_keys = [str(item.get("tag_id")) for item in policy.get("frozen_vocab") or []]
     frozen_specs = {str(item.get("tag_id")): item for item in policy.get("frozen_vocab") or []}
@@ -940,17 +955,19 @@ def _validate_vocab(args):
         errors.append(f"{tid}: {ni_field}=true count exceeds max_isolated_tags_in_full ({ni_max})")
 
     if args.roster:
-        for axis in ("theme_primary", "presentation"):
+        for axis, rule in _active_slots(cfg).items():
+            if not rule["required"]:
+                continue
             for uid in sorted(roster.keys() - hits_by_axis[axis]):
                 errors.append(f"{axis} coverage missing roster product {uid}")
-    if axis_frozen and frozen_keys and args.preset == "full":
+    if presentation_enabled and axis_frozen and frozen_keys and args.preset == "full":
         used = {item.get("tag_id") for item in entries if item.get("axis") == "presentation"}
         dropped = [tid for tid in frozen_keys if tid not in used]
         if dropped:
             errors.append(f"呈现轴冻结词表缺 {len(dropped)} 条：{'、'.join(dropped)}（full 需 {len(frozen_keys)} 条齐）")
     hits_by_axis["presentation"].difference_update(zero_gameplay)
     concentration = cfg["concentration_policy"]
-    presentation_max_share = 0.0
+    presentation_max_share = 0.0 if presentation_enabled else None
     concentration_gate_status = "passed"
     concentration_statuses = (
         "passed", "passed_with_irreducibility_note", "passed_with_concentration_waiver",
@@ -958,7 +975,7 @@ def _validate_vocab(args):
     )
     for tid, item in entry_map.items():
         axis = item.get("axis")
-        if axis not in concentration["axes"]:
+        if axis not in concentration["axes"] or (axis == "presentation" and not presentation_enabled):
             continue
         hit_ids = hits_by_id.get(tid, set())
         hits = len(hit_ids & hits_by_axis[axis])
@@ -1087,6 +1104,8 @@ def _validate_vocab(args):
     if args.prior_vocab and mode_cfg.get("freeze_existing_pilot_tag_ids_on_expand", False):
         prior_entries = _extract_vocab_entries(read(Path(args.prior_vocab).resolve()))
         for pitem in prior_entries:
+            if pitem.get("axis") == "presentation" and not presentation_enabled:
+                continue
             ptid = pitem.get("tag_id")
             if ptid not in entry_map:
                 errors.append(f"frozen prior tag_id missing on expand: {ptid}")
@@ -1259,6 +1278,8 @@ def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings,
             html_rows.append(f'<tr><th scope="row">{E(label)} <small>（{E(tid)}）</small></th>{"".join(cells)}'
                              f'<td>{total}</td><td>{status_html}</td></tr>')
             md_rows.append((f"{theme_label}（{tid}）", *md_cells, total, "、".join(text for _, text in statuses) or "常规"))
+            if not cfg["presentation_policy"].get("enabled", False):
+                continue
             cross_cells, cross_md_cells = [], []
             for pres_tid in ordered_pres_ids:
                 pair_pool = pool_hits & hits_by_id.get(pres_tid, set()) & valid_pres_uids
@@ -1301,15 +1322,17 @@ def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings,
     cross_head = "".join(f'<th scope="col">{E(header)}</th>' for header in cross_headers)
     cross = (f'<div class="table-wrap"><table class="data-table matrix-table"><caption>{cross_title}</caption>'
              f'<thead><tr>{cross_head}</tr></thead><tbody>{"".join(cross_html_rows)}</tbody></table></div>')
+    presentation_enabled = cfg["presentation_policy"].get("enabled", False)
+    title_axis = "题材与呈现" if presentation_enabled else "题材"
     html = ('<section class="dash-section signoff-matrix-section" id="signoff-matrix">'
-            '<h2>题材与呈现分布矩阵（中间节点审阅视图）</h2>' + matrix
+            f'<h2>{title_axis}分布矩阵（中间节点审阅视图）</h2>' + matrix
             + '<p class="muted">按名单主品类（primary_subgenre）归列计数，与看板第 2 区矩阵同口径；'
-              '中间节点展示词表告警与腰部观察状态，五档市场供给状态在签字后由 Stage 3 核算。</p>'
-            + '<details class="info-fold" open><summary>查看「主题材 × 呈现」预标交叉矩阵</summary>' + cross
-            + '</details></section>')
+              '中间节点展示词表告警与腰部观察状态，五档市场供给状态在签字后由 Stage 3 核算。</p>')
     markdown = _signoff_table(title, headers, md_rows, markdown=True)
-    markdown += _signoff_table(cross_title, cross_headers, cross_md_rows, markdown=True)
-    return html, markdown
+    if presentation_enabled:
+        html += '<details class="info-fold" open><summary>查看「主题材 × 呈现」预标交叉矩阵</summary>' + cross + '</details>'
+        markdown += _signoff_table(cross_title, cross_headers, cross_md_rows, markdown=True)
+    return html + '</section>', markdown
 
 
 def _signoff_sample_ids(roster, units, l3_ids, changed_ids):
@@ -1378,6 +1401,9 @@ def cmd_render_signoff(args) -> int:
     concentration = {"groups": [], "products": []}
     frozen_notes = []
     pres_policy = cfg["presentation_policy"]
+    presentation_enabled = pres_policy.get("enabled", False)
+    if not presentation_enabled:
+        del axes["presentation"]
     axis_frozen = pres_policy.get("axis_frozen") is True
     warn_threshold = pres_policy["max_share_warning"]
     conc_policy = cfg["concentration_policy"]
@@ -1466,12 +1492,16 @@ def cmd_render_signoff(args) -> int:
                         f"观察区域 {visual_fields['primary_visual_region'] or '—'}。"
                         f"{visual_fields['visual_unit_fallback_reason'] or ''} {evidence or '已阅图源 ' + ', '.join(review['screenshots_reviewed'])}"))
     coverage = f"融合轴命中 {len(hits_by_axis['fusion_secondary'])}/{len(roster)} 款，缺独立玩法实证的产品可留空。"
+    concentration_reason = (
+        f"单个呈现标签占比最高 {result['presentation_max_share']:.1%}。拆分会改变覆盖口径。"
+        if presentation_enabled else "按主题材与融合轴的命中分布核对集中标签。"
+    )
     decisions = [
         ("词条边界", f"草稿收录 {result['vocab_count']} 词。相近词的纳入边界将决定预标归类。",
          "沿用当前定义与例子", "指定词条，修改边界后重验", "axes"),
         ("告警词处置", f"脚本报出 {len(warnings)} 条告警。保留告警词需要结合用词与命中实证。",
          "按附录逐条确认", "指定告警词，改名或归入近义标签", "warnings"),
-        ("集中标签取舍", f"单个呈现标签占比最高 {result['presentation_max_share']:.1%}。拆分会改变覆盖口径。",
+        ("集中标签取舍", concentration_reason,
          "按现有两层说明确认标签粒度", "指定要拆分的标签和划分依据", "concentration"),
         ("融合覆盖范围", coverage + "新增融合标签需要可复核的独立玩法证据。",
          "沿用当前覆盖", "指定产品，补独立循环实证后复核", "fusion_zero_audit"),
@@ -1558,6 +1588,8 @@ def cmd_render_signoff(args) -> int:
 def cmd_validate_tags(args) -> int:
     cfg = load_blacklist_cfg()
     slots_cfg = cfg["slots"]
+    active_slots = _active_slots(cfg)
+    presentation_enabled = "presentation" in active_slots
     ev_cfg = cfg["evidence_rules"]
     visual_policy = cfg["visual_unit_policy"]
     banned = build_banned_set(cfg)
@@ -1583,8 +1615,7 @@ def cmd_validate_tags(args) -> int:
     non_mkt_types = set(ev_cfg["non_marketing_evidence_types"])
     valid_ev_types = set(ev_cfg["valid_evidence_types"])
     valid_conf = set(ev_cfg["valid_confidence_levels"])
-    min_tags = int(slots_cfg["pass2_final_tags_per_product"]["min"])
-    max_tags = int(slots_cfg["pass2_final_tags_per_product"]["max"])
+    min_tags, max_tags = _active_tag_limits(cfg, active_slots)
 
     for prod in tags_products:
         uid = str(prod.get("unified_app_id") or "")
@@ -1669,8 +1700,9 @@ def cmd_validate_tags(args) -> int:
                     errors.append(f"{pname}/{tid}: source {ev_src!r} screenshot {shot!r} not in screenshots_reviewed")
 
         tags = _main_tags(prod)
-        if not min_tags <= len(tags) <= max_tags:
-            errors.append(f"{pname}: tag count {len(tags)} outside [{min_tags}, {max_tags}]")
+        tag_count = sum(presentation_enabled or t.get("slot") != "presentation" for t in tags)
+        if not min_tags <= tag_count <= max_tags:
+            errors.append(f"{pname}: tag count {tag_count} outside [{min_tags}, {max_tags}]")
             continue
 
         slot_counts = defaultdict(int)
@@ -1704,7 +1736,7 @@ def cmd_validate_tags(args) -> int:
             elif len(ev_quote.split()) > int(ev_cfg.get("max_evidence_quote_words", 40)):
                 warnings.append(f"{pname}/{tid}: evidence_quote exceeds {ev_cfg['max_evidence_quote_words']} words")
 
-        for axis_name, axis_rule in slots_cfg["axes"].items():
+        for axis_name, axis_rule in active_slots.items():
             cnt = slot_counts[axis_name]
             if cnt < int(axis_rule["min"]) or cnt > int(axis_rule["max"]):
                 errors.append(f"{pname}: slot '{axis_name}' count {cnt} outside [{axis_rule['min']}, {axis_rule['max']}]")
@@ -1763,6 +1795,35 @@ def _strip_blind_fields(prod_bundle: dict, strip_keys: set[str]) -> dict:
     return cleaned
 
 
+def _blind_input_bytes(args) -> dict[str, bytes]:
+    tags = Path(args.tags).resolve()
+    bundle = Path(args.bundle) if args.bundle else tags.with_name("tagging_input_bundle.json")
+    roster = Path(args.roster) if args.roster else tags.with_name("product_roster.json")
+    return {name: path.read_bytes() for name, path in (("bundle", bundle), ("tags", tags), ("roster", roster))}
+
+
+def _archive_blind_round(path: Path, *, sample: bool = False) -> int:
+    try:
+        previous_bytes = path.read_bytes()
+    except FileNotFoundError:
+        return 1
+    previous = json.loads(previous_bytes.decode("utf-8-sig"))
+    if not sample and previous.get("passed") is False:
+        return 1
+    metadata = previous.get("blind_retest_input", {}) if sample else previous
+    old_round = metadata.get("round", 1)
+    if type(old_round) is not int or old_round < 1:
+        raise ValueError(f"{path}: invalid round {old_round!r}")
+    archive = path.with_name(f"{path.stem}_r{old_round}.json")
+    try:
+        with archive.open("xb") as saved:
+            saved.write(previous_bytes)
+    except FileExistsError:
+        if archive.read_bytes() != previous_bytes:
+            raise ValueError(f"{archive}: archived round {old_round} has different bytes")
+    return old_round + 1
+
+
 def cmd_sample(args) -> int:
     cfg = load_blacklist_cfg()
     mode_cfg = cfg["mode_thresholds"][args.preset]
@@ -1770,10 +1831,13 @@ def cmd_sample(args) -> int:
     vs_field = str((cfg.get("venue_skin_policy") or {}).get("field_name") or "venue_skin")
     strip_keys = set(proto["strip_input_fields"]) | {INTENSITY_AXIS, NARRATIVE_AXIS, "narrative_evidence", vs_field}
 
-    bundle = read(Path(args.bundle).resolve())
-    bundle_map = {str(p["unified_app_id"]): p for p in _extract_product_list(bundle)}
-    tags_map = {str(p["unified_app_id"]): p for p in _extract_product_list(read(Path(args.tags).resolve()))}
-    roster_list = _extract_product_list(read(Path(args.roster).resolve()))
+    inputs = _blind_input_bytes(args)
+    bundle, tags, roster_list = (
+        _extract_product_list(json.loads(inputs[name].decode("utf-8-sig")))
+        for name in ("bundle", "tags", "roster")
+    )
+    bundle_map = {str(p["unified_app_id"]): p for p in bundle}
+    tags_map = {str(p["unified_app_id"]): p for p in tags}
     rng = random.Random(args.seed)
 
     by_sg = defaultdict(list)
@@ -1819,19 +1883,23 @@ def cmd_sample(args) -> int:
         return chosen
 
     if args.preset == "full":
-        per_sg = int(mode_cfg.get("blind_sample_per_subgenre", 3))
-        for sg_id in sorted(by_sg.keys()):
-            sampled_uids.extend(pick_stratified(by_sg[sg_id], per_sg))
-        target_total = int(mode_cfg["blind_sample_size"])
-        if len(sampled_uids) < target_total:
-            rest = [p for p in roster_list if str(p["unified_app_id"]) not in set(sampled_uids) and str(p["unified_app_id"]) in bundle_map]
-            sampled_uids.extend(pick_stratified(rest, target_total - len(sampled_uids)))
+        for sg_id in sorted(by_sg):
+            report = [p for p in by_sg[sg_id] if p.get("in_report") is True]
+            offlist = [p for p in by_sg[sg_id] if p.get("in_report") is False]
+            report_ids = pick_stratified(report, 3)
+            if len(report_ids) != 3 or not offlist:
+                raise ValueError(f"{sg_id}: full sample requires 3 in_report and 1 off-list candidate")
+            sampled_uids.extend(report_ids)
+            sampled_uids.append(str(rng.choice(offlist)["unified_app_id"]))
     else:
         target_total = int(mode_cfg["blind_sample_size"])
         all_cands = [p for p in roster_list if str(p["unified_app_id"]) in bundle_map]
         sampled_uids = pick_stratified(all_cands, target_total)
 
     blind_products = [_strip_blind_fields(bundle_map[uid], strip_keys) for uid in sampled_uids]
+    out_path = Path(args.output).resolve()
+    snapshot = {"round": _archive_blind_round(out_path, sample=True),
+                **{f"{name}_sha256": digest(raw) for name, raw in inputs.items()}}
     output = {
         "schema_version": "1.0.0",
         "preset": args.preset,
@@ -1839,9 +1907,9 @@ def cmd_sample(args) -> int:
         "disclosure_label": proto["disclosure_label"],
         "falsification_instruction": proto["falsification_instruction"],
         "sample_size": len(blind_products),
+        "blind_retest_input": snapshot,
         "products": blind_products,
     }
-    out_path = Path(args.output).resolve()
     write(out_path, output)
     print(json.dumps({"status": "sampled", "output": str(out_path), "sample_size": len(blind_products),
                       "sampled_ids": sampled_uids}, ensure_ascii=False))
@@ -1850,13 +1918,29 @@ def cmd_sample(args) -> int:
 
 def cmd_evaluate(args) -> int:
     cfg = load_blacklist_cfg()
+    axes = _active_slots(cfg)
+    presentation_enabled = "presentation" in axes
     mode_cfg = cfg["mode_thresholds"][args.preset]
     proto = cfg["blind_retest_protocol"]
 
-    tags_list = _extract_product_list(read(Path(args.tags).resolve()))
     blind_raw = read(Path(args.blind).resolve())
-    blind_list = _extract_product_list(blind_raw)
     blind_metadata = blind_raw if isinstance(blind_raw, dict) else {}
+    snapshot = blind_metadata.get("blind_retest_input")
+    if not isinstance(snapshot, dict):
+        raise ValueError("抽样快照缺少 blind_retest_input 对象")
+    for key in ("round", "bundle_sha256", "tags_sha256", "roster_sha256"):
+        if key not in snapshot:
+            raise ValueError(f"抽样快照 blind_retest_input 缺少 {key}")
+    if type(snapshot["round"]) is not int or snapshot["round"] < 1:
+        raise ValueError("抽样快照 blind_retest_input.round 必须为正整数")
+    inputs = _blind_input_bytes(args)
+    for name, raw in inputs.items():
+        key = f"{name}_sha256"
+        expected, actual = snapshot[key], digest(raw)
+        if not isinstance(expected, str) or expected.lower() != actual:
+            raise ValueError(f"抽样快照 {key} 哈希不符，期望 {expected!r}，实际 {actual}")
+    tags_list = _extract_product_list(json.loads(inputs["tags"].decode("utf-8-sig")))
+    blind_list = _extract_product_list(blind_raw)
     disclosure = blind_metadata.get("protocol_disclosure", proto["disclosure_label"])
     model_record = blind_metadata.get("harness_model_record")
     primary_map = {str(p["unified_app_id"]): p for p in tags_list}
@@ -1871,7 +1955,6 @@ def cmd_evaluate(args) -> int:
 
     comparisons = []
     disagreements = []
-    axes = tuple(cfg["slots"]["axes"])
     match_counts = dict.fromkeys((*axes, INTENSITY_AXIS, NARRATIVE_AXIS), 0)
     overlaps = []
     colliding_pairs = {axis: defaultdict(int) for axis in match_counts}
@@ -1879,6 +1962,7 @@ def cmd_evaluate(args) -> int:
     controlled_enum = cfg["visual_unit_policy"]["controlled_enum"]
     visual_units = {"primary": Counter(), "blind": Counter()}
     visual_matches = 0
+    visual_samples = 0
 
     for bprod in blind_list:
         uid = str(bprod.get("unified_app_id") or "")
@@ -1893,30 +1977,33 @@ def cmd_evaluate(args) -> int:
         pprod = primary_map[uid]
         p_tags = [t for t in _main_tags(pprod) if t.get("slot") in axes and t.get("tag_id")]
         b_tags = [t for t in _main_tags(bprod) if t.get("slot") in axes and t.get("tag_id")]
-        p_visual = next((tag for tag in p_tags if tag["slot"] == "presentation"), {})
-        b_visual = next((tag for tag in b_tags if tag["slot"] == "presentation"), {})
-        blind_review = bprod.get("screenshot_review")
-        review = [shot for shot in blind_review if isinstance(shot, dict)] if isinstance(blind_review, list) else []
-        promo_error = _promo_presentation_error(
-            b_visual, uid, bprod.get("confidence"), review, cfg["visual_unit_policy"]
-        )
-        if promo_error:
-            errors.append(f"blind: {promo_error}")
+        p_visual = next((tag for tag in _main_tags(pprod) if tag.get("slot") == "presentation"), {})
+        b_visual = next((tag for tag in _main_tags(bprod) if tag.get("slot") == "presentation"), {})
         p_unit = p_visual.get("visual_unit")
         b_unit = b_visual.get("visual_unit")
-        visual_match = p_unit == b_unit and p_unit in controlled_enum
-        visual_matches += visual_match
-        for side, prod, visual in (("primary", pprod, p_visual), ("blind", bprod, b_visual)):
-            unit = visual.get("visual_unit")
-            if isinstance(unit, str) and unit:
-                visual_units[side][unit] += 1
-            if unit not in controlled_enum:
-                errors.append(f"{side}: {uid}: invalid visual_unit {unit!r}")
-            if not _valid_screenshot_index(visual.get("screenshot_index")):
-                errors.append(f"{side}: {uid}: screenshot_index must be a positive integer or an array of positive integers")
-            visual_error = _visual_confidence_error(visual, uid, prod.get("confidence"), cfg)
-            if visual_error:
-                errors.append(f"{side}: {visual_error}")
+        visual_match = None
+        if presentation_enabled or (p_visual and b_visual):
+            visual_samples += 1
+            visual_match = p_unit == b_unit and p_unit in controlled_enum
+            visual_matches += visual_match
+            blind_review = bprod.get("screenshot_review")
+            review = [shot for shot in blind_review if isinstance(shot, dict)] if isinstance(blind_review, list) else []
+            promo_error = _promo_presentation_error(
+                b_visual, uid, bprod.get("confidence"), review, cfg["visual_unit_policy"]
+            )
+            if promo_error:
+                errors.append(f"blind: {promo_error}")
+            for side, prod, visual in (("primary", pprod, p_visual), ("blind", bprod, b_visual)):
+                unit = visual.get("visual_unit")
+                if isinstance(unit, str) and unit:
+                    visual_units[side][unit] += 1
+                if unit not in controlled_enum:
+                    errors.append(f"{side}: {uid}: invalid visual_unit {unit!r}")
+                if not _valid_screenshot_index(visual.get("screenshot_index")):
+                    errors.append(f"{side}: {uid}: screenshot_index must be a positive integer or an array of positive integers")
+                visual_error = _visual_confidence_error(visual, uid, prod.get("confidence"), cfg)
+                if visual_error:
+                    errors.append(f"{side}: {visual_error}")
         p_slots = {t["slot"]: t["tag_id"] for t in p_tags}
         b_slots = {t["slot"]: t["tag_id"] for t in b_tags}
         p_set = {t["tag_id"] for t in p_tags}
@@ -1943,12 +2030,13 @@ def cmd_evaluate(args) -> int:
         comp = {
             "unified_app_id": uid,
             "app_name": pprod.get("app_name") or bprod.get("app_name") or uid,
+            "blind_confidence": bprod.get("confidence"),
             "primary_theme": p_slots.get("theme_primary"),
             "blind_theme": b_slots.get("theme_primary"),
             "theme_match": axis_matches["theme_primary"],
             "primary_presentation": p_slots.get("presentation"),
             "blind_presentation": b_slots.get("presentation"),
-            "presentation_match": axis_matches["presentation"],
+            "presentation_match": axis_matches.get("presentation"),
             "primary_visual_unit": p_unit,
             "blind_visual_unit": b_unit,
             "visual_unit_match": visual_match,
@@ -1968,7 +2056,7 @@ def cmd_evaluate(args) -> int:
             "set_overlap": round(overlap, 4),
         }
         comparisons.append(comp)
-        if not visual_match or not all(axis_matches.values()) or overlap < 1.0:
+        if visual_match is False or not all(axis_matches.values()) or overlap < 1.0:
             disagreements.append(comp)
 
     n_eval = len(comparisons)
@@ -1976,10 +2064,11 @@ def cmd_evaluate(args) -> int:
     theme_rate = agreement["theme_primary"]
     mean_overlap = (sum(overlaps) / n_eval) if n_eval else 0.0
     theme_min = float(mode_cfg["theme_primary_agreement_min"])
-    presentation_min = float(mode_cfg["presentation_agreement_min"])
+    presentation_min = float(mode_cfg["presentation_agreement_min"]) if presentation_enabled else None
     overlap_min = float(mode_cfg["tag_set_overlap_min"])
     passed_thresholds = (
-        not errors and theme_rate >= theme_min and agreement["presentation"] >= presentation_min
+        not errors and theme_rate >= theme_min
+        and (presentation_min is None or agreement["presentation"] >= presentation_min)
         and mean_overlap >= overlap_min
     )
 
@@ -1992,12 +2081,15 @@ def cmd_evaluate(args) -> int:
         "schema_version": "1.0.0",
         "preset": args.preset,
         "protocol_disclosure": disclosure,
+        "blind_retest_input": snapshot,
         "sample_evaluated": n_eval,
         "sample_required": required_n,
         "theme_primary_agreement": round(theme_rate, 4),
-        "presentation_agreement": round(agreement["presentation"], 4),
-        "visual_unit_agreement": round(visual_matches / n_eval, 4) if n_eval else 0.0,
-        "visual_unit_distribution": {side: dict(counts) for side, counts in visual_units.items()},
+        "presentation_agreement": round(agreement["presentation"], 4) if presentation_enabled else None,
+        "presentation_enabled": presentation_enabled,
+        "visual_unit_agreement": round(visual_matches / visual_samples, 4) if visual_samples else (0.0 if presentation_enabled else None),
+        "visual_unit_distribution": {side: dict(counts) for side, counts in visual_units.items()}
+        if visual_samples or presentation_enabled else {},
         "fusion_agreement": round(agreement["fusion_secondary"], 4),
         "narrative_intensity_agreement": round(agreement[INTENSITY_AXIS], 4),
         "narrative_motif_agreement": round(agreement[NARRATIVE_AXIS], 4),
@@ -2020,6 +2112,10 @@ def cmd_evaluate(args) -> int:
     if not passed_thresholds:
         report["next_action"] = NEXT_ACTIONS[args.command]
     out_path = Path(args.output).resolve()
+    if passed_thresholds:
+        report["round"] = _archive_blind_round(out_path)
+    else:
+        out_path = out_path.with_name(f"{out_path.stem}_failed.json")
     write(out_path, report)
     result = {
         "status": "passed" if passed_thresholds else "failed",
@@ -2039,6 +2135,7 @@ def cmd_evaluate(args) -> int:
         "errors": errors,
     }
     if not passed_thresholds:
+        result["failed_output"] = result["output"]
         result["next_action"] = report["next_action"]
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if passed_thresholds else 2
@@ -2251,18 +2348,67 @@ def _comp_value_label(val, vocab_map: dict) -> str:
     return key
 
 
-def _adjudication_fact_prefix(comp: dict | None, vocab_map: dict) -> str:
-    if not isinstance(comp, dict):
-        return ""
+def _adjudication_fact_prefix(comp: dict, vocab_map: dict, review_facts: list[str]) -> str:
     parts = []
     for match_key, axis_label, primary_key, blind_key in FACT_PREFIX_AXES:
         if comp.get(match_key) is False:
             p_label = _comp_value_label(comp.get(primary_key), vocab_map)
             b_label = _comp_value_label(comp.get(blind_key), vocab_map)
             parts.append(f"{axis_label} 主判「{p_label}」／盲测「{b_label}」")
+    parts.extend(review_facts)
     if not parts:
         return ""
     return "【主盲核对实值：" + "；".join(parts) + "】"
+
+
+def _apply_blind_verdict(prod: dict, original_tags: list, dec: dict, cfg: dict) -> None:
+    uid, axis = prod["unified_app_id"], dec["resolves"]
+    slot = {"theme_match": "theme_primary", "presentation_match": "presentation",
+            "fusion_match": "fusion_secondary"}.get(axis)
+    chosen = dec.get("final_tags")
+    if chosen is not None and (not isinstance(chosen, list) or not chosen
+                               or any(not isinstance(tag, dict) for tag in chosen)):
+        raise ValueError(f"{uid}: adjudication final_tags must be a nonempty array of objects")
+    if slot:
+        if chosen is None and dec.get("decision") == "维持主判":
+            chosen = original_tags
+        if chosen is None:
+            raise ValueError(f"{uid}: {axis} requires final_tags or explicit 维持主判")
+        replacement = [tag for tag in chosen if tag.get("slot") == slot]
+        if len(replacement) > 1 or (not replacement and slot != "fusion_secondary"):
+            raise ValueError(f"{uid}: invalid {slot} in adjudication final_tags")
+        tags = prod["tags"]
+        index = next((i for i, tag in enumerate(tags) if tag.get("slot") == slot), len(tags))
+        tags = [tag for tag in tags if tag.get("slot") != slot]
+        tags[index:index] = replacement
+        prod["tags"] = tags
+        return
+
+    if axis == "visual_unit_match":
+        visual = next((tag for tag in chosen or [] if tag.get("slot") == "presentation"), {})
+        visual_unit = dec.get("visual_unit", visual.get("visual_unit"))
+        if visual_unit not in cfg["visual_unit_policy"]["controlled_enum"]:
+            raise ValueError(f"{uid}: {axis} requires a valid visual_unit")
+        prod["tags"] = [
+            {**tag, "visual_unit": visual_unit} if tag.get("slot") == "presentation" else tag
+            for tag in prod["tags"]
+        ]
+        return
+
+    field = INTENSITY_AXIS if axis == "narrative_intensity_match" else NARRATIVE_AXIS
+    key = next((key for key in (field, f"final_{field}") if key in dec), None)
+    if key is not None:
+        value = dec[key]
+    else:
+        tag = next((tag for tag in chosen or [] if tag.get("slot") == field), None)
+        if tag is None:
+            raise ValueError(f"{uid}: {axis} requires {field}")
+        value = tag.get(field, tag.get("value") or tag.get("label_zh") or tag.get("tag_id"))
+    patch = {field: value}
+    for key in ("narrative_evidence", "final_narrative_evidence"):
+        if key in dec:
+            patch[key] = dec[key]
+    _apply_narrative_adjudication(prod, patch, cfg)
 
 
 def cmd_finalize(args) -> int:
@@ -2298,7 +2444,7 @@ def cmd_finalize(args) -> int:
                 if isinstance(p, dict) and p.get("unified_app_id")
             }
 
-    adjudications = {}
+    adj_rows = []
     adj_metadata = {}
     if args.adjudications:
         adj_path = Path(args.adjudications).resolve()
@@ -2309,41 +2455,74 @@ def cmd_finalize(args) -> int:
                 raise ValueError("adjudications status is pending_human_adjudication")
             adj_items = adj_metadata.get("decisions", adj_raw)
             if isinstance(adj_items, list):
-                for item in adj_items:
-                    uid = str(item.get("unified_app_id") or "") if isinstance(item, dict) else ""
-                    if uid:
-                        adjudications[uid] = item
+                adj_rows = [(str(item.get("unified_app_id") or ""), item)
+                            for item in adj_items if isinstance(item, dict)]
             elif isinstance(adj_items, dict):
                 metadata_keys = {"adjudicated_by", "adjudicated_by_human", "adjudicator_role", "status", "pending"}
-                adjudications = {
-                    str(k): v for k, v in adj_items.items()
+                adj_rows = [
+                    (str(k), v) for k, v in adj_items.items()
                     if adj_items is not adj_raw or k not in metadata_keys
-                }
-            if "pending" in adj_metadata and not any(
-                isinstance(adjudications.get(uid), dict) and adjudications[uid]
-                for uid in (str(prod["unified_app_id"]) for prod in products)
-            ):
-                raise ValueError("adjudications contains pending entries without valid decisions")
+                ]
 
-    required_matches = (
-        "theme_match", "presentation_match", "fusion_match", "narrative_intensity_match",
-        "narrative_match", "visual_unit_match",
-    )
-    unresolved_diffs = [
-        d["unified_app_id"] for d in qc.get("disagreements", [])
-        if any(d.get(key) is False for key in required_matches)
-        and not (isinstance(adjudications.get(str(d["unified_app_id"])), dict) and adjudications[str(d["unified_app_id"])])
-    ]
+    disagreements = {str(row["unified_app_id"]): row for row in qc.get("disagreements", [])}
+    required_diffs = {
+        (uid, key) for uid, row in disagreements.items()
+        for key, *_ in FACT_PREFIX_AXES if row.get(key) is False
+    }
+    confidence_by_uid = {str(prod["unified_app_id"]): prod.get("confidence") for prod in products}
+    low_ids = {uid for uid, value in confidence_by_uid.items() if value == "low"}
+    legacy = {}
+    structured = defaultdict(list)
+    resolved_diffs = set()
+    reviewed_low = set()
+    reason_order = ("low_confidence_review", "metadata_skin_fix", "blind_disagreement")
+    for uid, item in adj_rows:
+        if not isinstance(item, dict) or ("reason_type" not in item and "resolves" not in item):
+            if uid:
+                legacy[uid] = item
+            continue
+        for key in ("reason_type", "resolves"):
+            if key not in item:
+                raise ValueError(f"{uid}: adjudication missing {key}")
+        reason, axis = item["reason_type"], item["resolves"]
+        if reason not in reason_order:
+            raise ValueError(f"{uid}: invalid reason_type {reason!r}")
+        if reason == "blind_disagreement":
+            if not isinstance(axis, str) or (uid, axis) not in required_diffs:
+                raise ValueError(f"{uid}: resolves={axis!r} 无匹配分歧")
+            if (uid, axis) in resolved_diffs:
+                raise ValueError(f"{uid}: duplicate blind disagreement verdict for {axis}")
+            resolved_diffs.add((uid, axis))
+        elif reason == "low_confidence_review":
+            if uid not in low_ids:
+                raise ValueError(f"{uid}: 非低置信产品不能用 low_confidence_review")
+            if axis not in (None, "confidence"):
+                raise ValueError(f"{uid}: low_confidence_review requires resolves='confidence' or null")
+            if uid in reviewed_low:
+                raise ValueError(f"{uid}: duplicate low_confidence_review")
+            reviewed_low.add(uid)
+        elif axis != "venue_skin":
+            raise ValueError(f"{uid}: metadata_skin_fix requires resolves='venue_skin'")
+        if uid not in confidence_by_uid:
+            raise ValueError(f"{uid}: adjudication refers to an unknown product")
+        structured[uid].append(item)
+
+    legacy_covered = {uid for uid, item in legacy.items() if isinstance(item, dict) and item}
+    if "pending" in adj_metadata and not (legacy_covered | structured.keys()) & confidence_by_uid.keys():
+        raise ValueError("adjudications contains pending entries without valid decisions")
+    unresolved_diffs = sorted(pair for pair in required_diffs - resolved_diffs if pair[0] not in legacy_covered)
     if unresolved_diffs:
         raise ValueError(f"unresolved blind disagreements require explicit adjudication: {unresolved_diffs}")
+    if structured and (missing_low := low_ids - reviewed_low - legacy_covered):
+        raise ValueError(f"low_confidence_review required for products: {sorted(missing_low)}")
 
     applied_log = []
     unresolved_low = []
     hits_by_id = defaultdict(set)
     slots_cfg = cfg["slots"]
     axes = slots_cfg["axes"]
-    min_tags = int(slots_cfg["pass2_final_tags_per_product"]["min"])
-    max_tags = int(slots_cfg["pass2_final_tags_per_product"]["max"])
+    active_slots = _active_slots(cfg)
+    min_tags, max_tags = _active_tag_limits(cfg, active_slots)
     non_mkt_types = set(cfg["evidence_rules"]["non_marketing_evidence_types"])
     comp_by_uid = {
         str(c.get("unified_app_id")): c
@@ -2355,52 +2534,76 @@ def cmd_finalize(args) -> int:
     for prod in products:
         uid = str(prod["unified_app_id"])
         original_confidence = prod.get("confidence")
-        if uid in adjudications:
-            dec = adjudications[uid]
-            if not isinstance(dec, dict):
-                raise ValueError(f"{uid}: adjudication must be an object")
-            if dec.get("status") == "pending_human_adjudication":
-                raise ValueError(f"{uid}: adjudication status is pending_human_adjudication")
-            dec_by = str(dec.get("adjudicated_by") or adj_metadata.get("adjudicated_by") or "human")
-            if "final_tags" in dec and dec["final_tags"] is not None:
-                dec_tags = dec["final_tags"]
-                if not isinstance(dec_tags, list) or not dec_tags or any(not isinstance(t, dict) for t in dec_tags):
-                    raise ValueError(f"{uid}: adjudication final_tags must be a nonempty array of objects")
-                for t in dec_tags:
-                    if t.get("tag_id") not in vocab_map:
-                        raise ValueError(f"adjudication uses unknown tag_id: {t.get('tag_id')}")
-                prod["tags"] = dec_tags
-            for field in ("excluded_near_tags", "final_excluded_near_tags"):
-                if field in dec:
-                    exclusions = dec[field]
-                    if not isinstance(exclusions, list) or not exclusions:
-                        raise ValueError(f"{uid}: adjudication {field} must be a nonempty array")
-                    prod["excluded_near_tags"] = exclusions
-            vs_key = next((key for key in (f"final_{vs_field}", vs_field) if key in dec), None)
-            if vs_key is not None:
-                prod[vs_field] = dec[vs_key]
-            _apply_narrative_adjudication(prod, dec, cfg)
+        decisions = ([legacy[uid]] if uid in legacy else []) + sorted(
+            structured.get(uid, []),
+            key=lambda item: (reason_order.index(item["reason_type"]), item["resolves"] == "visual_unit_match"),
+        )
+        if decisions:
+            original_tags = prod.get("tags")
+            original_skin = prod.get(vs_field)
+            comp = comp_by_uid.get(uid, {})
+            if uid in structured and not comp:
+                comp = disagreements.get(uid, {})
+            notes = []
+            review_facts = []
+            for dec in decisions:
+                if not isinstance(dec, dict):
+                    raise ValueError(f"{uid}: adjudication must be an object")
+                if dec.get("status") == "pending_human_adjudication":
+                    raise ValueError(f"{uid}: adjudication status is pending_human_adjudication")
+                reason = dec.get("reason_type")
+                vs_key = next((key for key in (f"final_{vs_field}", vs_field) if key in dec), None)
+                if reason == "blind_disagreement":
+                    _apply_blind_verdict(prod, original_tags, dec, cfg)
+                elif reason == "metadata_skin_fix":
+                    if vs_key is None:
+                        raise ValueError(f"{uid}: metadata_skin_fix requires {vs_field}")
+                    prod[vs_field] = dec[vs_key]
+                    review_facts.append(f"具体包装 主判「{_comp_value_label(original_skin, {})}」／盲测「无」")
+                else:
+                    dec_tags = dec.get("final_tags")
+                    if dec_tags is not None:
+                        if not isinstance(dec_tags, list) or not dec_tags or any(not isinstance(t, dict) for t in dec_tags):
+                            raise ValueError(f"{uid}: adjudication final_tags must be a nonempty array of objects")
+                        for t in dec_tags:
+                            if t.get("tag_id") not in vocab_map:
+                                raise ValueError(f"adjudication uses unknown tag_id: {t.get('tag_id')}")
+                        prod["tags"] = dec_tags
+                    if vs_key is not None:
+                        prod[vs_field] = dec[vs_key]
+                    _apply_narrative_adjudication(prod, dec, cfg)
+                    if reason == "low_confidence_review":
+                        blind_confidence = _comp_value_label(comp.get("blind_confidence"), {})
+                        review_facts.append(f"置信度 主判「{original_confidence}」／盲测「{blind_confidence}」")
+                if reason != "metadata_skin_fix":
+                    for field in ("excluded_near_tags", "final_excluded_near_tags"):
+                        if field in dec:
+                            exclusions = dec[field]
+                            if not isinstance(exclusions, list) or not exclusions:
+                                raise ValueError(f"{uid}: adjudication {field} must be a nonempty array")
+                            prod["excluded_near_tags"] = exclusions
+                dec_by = str(dec.get("adjudicated_by") or adj_metadata.get("adjudicated_by") or "human")
+                is_human = dec.get("adjudicated_by_human")
+                if not isinstance(is_human, bool):
+                    is_human = adj_metadata.get("adjudicated_by_human")
+                if not isinstance(is_human, bool):
+                    role = dec.get("adjudicator_role") or adj_metadata.get("adjudicator_role")
+                    is_human = role == "human" if role else dec_by.strip().lower() == "human"
+                default_note = "人工复核确认" if is_human else "复核确认"
+                stripped_note = str(dec.get("note") or dec.get("decision") or default_note)
+                while _FACT_PREFIX_BLOCK_RE.match(stripped_note):
+                    stripped_note = _FACT_PREFIX_BLOCK_RE.sub("", stripped_note, count=1)
+                if not stripped_note.strip():
+                    fallback_body = str(dec.get("decision") or default_note)
+                    while _FACT_PREFIX_BLOCK_RE.match(fallback_body):
+                        fallback_body = _FACT_PREFIX_BLOCK_RE.sub("", fallback_body, count=1)
+                    stripped_note = fallback_body.strip() or default_note
+                notes.append(stripped_note)
             intensity = _checked_narrative_intensity(prod, cfg)
             prod["adjudicated_by"] = dec_by
-            is_human = dec.get("adjudicated_by_human")
-            if not isinstance(is_human, bool):
-                is_human = adj_metadata.get("adjudicated_by_human")
-            if not isinstance(is_human, bool):
-                role = dec.get("adjudicator_role") or adj_metadata.get("adjudicator_role")
-                is_human = role == "human" if role else dec_by.strip().lower() == "human"
             prod["adjudicated_by_human"] = is_human
-            default_note = "人工复核确认" if prod["adjudicated_by_human"] else "复核确认"
-            raw_note = str(dec.get("note") or dec.get("decision") or default_note)
-            stripped_note = raw_note
-            while _FACT_PREFIX_BLOCK_RE.match(stripped_note):
-                stripped_note = _FACT_PREFIX_BLOCK_RE.sub("", stripped_note, count=1)
-            if not stripped_note.strip():
-                fallback_body = str(dec.get("decision") or default_note)
-                while _FACT_PREFIX_BLOCK_RE.match(fallback_body):
-                    fallback_body = _FACT_PREFIX_BLOCK_RE.sub("", fallback_body, count=1)
-                stripped_note = fallback_body.strip() or default_note
-            prefix = _adjudication_fact_prefix(comp_by_uid.get(uid), vocab_map)
-            final_note = f"{prefix}{stripped_note}" if prefix else stripped_note
+            prefix = _adjudication_fact_prefix(comp, vocab_map, review_facts)
+            final_note = prefix + "；".join(notes)
             prod["adjudication_note"] = final_note
             if original_confidence == "low":
                 prod["confidence"] = "adjudicated"
@@ -2430,9 +2633,10 @@ def cmd_finalize(args) -> int:
         for tag in prod["tags"]:
             if tag.get("slot") not in axes:
                 raise ValueError(f"{uid}: unknown main slot {tag.get('slot')!r}")
-        final_tags = [tag for tag in prod["tags"] if tag.get("slot") in axes]
-        if not min_tags <= len(final_tags) <= max_tags:
-            raise ValueError(f"{uid}: final tag count {len(final_tags)} outside [{min_tags}, {max_tags}]")
+        final_tags = prod["tags"]
+        tag_count = sum(tag.get("slot") in active_slots for tag in final_tags)
+        if not min_tags <= tag_count <= max_tags:
+            raise ValueError(f"{uid}: final tag count {tag_count} outside [{min_tags}, {max_tags}]")
         slot_counts = defaultdict(int)
         seen_tids = set()
         for tag in final_tags:
@@ -2461,7 +2665,7 @@ def cmd_finalize(args) -> int:
                 raise ValueError(f"{uid}/{tid}: unknown evidence_source_id {ev_src!r} in bundle sources")
             if not isinstance(ev_quote, str) or not ev_quote.strip():
                 raise ValueError(f"{uid}/{tid}: missing evidence_quote for final tag")
-        for axis_name, axis_rule in axes.items():
+        for axis_name, axis_rule in active_slots.items():
             cnt = slot_counts[axis_name]
             if cnt < int(axis_rule["min"]) or cnt > int(axis_rule["max"]):
                 raise ValueError(
@@ -2520,7 +2724,8 @@ def cmd_finalize(args) -> int:
             "protocol_disclosure": qc["protocol_disclosure"],
             "sample_evaluated": qc["sample_evaluated"],
             "theme_primary_agreement": qc["theme_primary_agreement"],
-            "presentation_agreement": qc.get("presentation_agreement"),
+            "presentation_agreement": qc.get("presentation_agreement") if "presentation" in active_slots else None,
+            "presentation_enabled": "presentation" in active_slots,
             "visual_unit_agreement": qc.get("visual_unit_agreement"),
             "visual_unit_distribution": qc.get("visual_unit_distribution"),
             "fusion_agreement": qc.get("fusion_agreement"),
@@ -2588,6 +2793,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ev = sub.add_parser("evaluate", help="Evaluate blind retest consistency against agreement and Jaccard thresholds")
     p_ev.add_argument("--tags", required=True)
+    p_ev.add_argument("--bundle", help="Defaults to tagging_input_bundle.json beside --tags")
+    p_ev.add_argument("--roster", help="Defaults to product_roster.json beside --tags")
     p_ev.add_argument("--blind", required=True)
     p_ev.add_argument("--preset", choices=("pilot", "full"), required=True)
     p_ev.add_argument("--output", required=True)

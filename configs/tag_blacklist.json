@@ -521,6 +521,7 @@
     "min_axis_denominator": 10
   },
   "presentation_policy": {
+    "enabled": false,
     "forbid_dimension_tokens_in_label_or_id": ["2d", "3d"],
     "require_render_tech_verification_for_dimension_tokens": true,
     "max_share_warning": 0.4,

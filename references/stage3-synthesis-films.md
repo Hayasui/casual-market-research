@@ -6,18 +6,32 @@
 
 ## 一、供给差热力矩阵（`research/data/supply_matrix.json`）
 
+`configs/tag_blacklist.json` 的 `presentation_policy.enabled` 默认为 `false`。停用时，打标的呈现槽退出必填项和主槽计数。看板收起呈现矩阵行、主题材 × 呈现组合、机会卡的建议呈现和呈现胶囊，以及产品筛选栏里的呈现按钮。主题材矩阵、机会卡及其余统计照常发布。改为 `true` 后，按 Stage 2 补齐呈现词，再重跑打标核验与编译。启用时，产品顶层 `zero_gameplay: true`、顶层 `visual_unit: "promo_or_portrait_only"` 或呈现标签内同值，任一成立即从呈现格的款数、收入、代表作、下钻和组合统计中剔除该产品。该产品仍可计入主题材。
+
+### 三层对应框架
+
+一级题材 `parent_domain` 对应受控词表的 11 类题材域，用来给矩阵分组。二级题材 `theme_primary` 对应矩阵行，按 `naming_track` 分成两轨：
+
+- `venue_loop`（业态空间轨）：有明确的经营建设或养成要素的游戏。
+- `object_operation`（对象操作轨）：有明确的重复操作对象但无明确外围场景的游戏。
+
+对象操作轨另设转译层「场景标签」，以本行二级题材的 `tag_id` 关联 `scene_tags.json`。场景标签只供衍生参考，不参与打标或矩阵计数。走到产品层时，用非受控的 `venue_skin` 记录每款产品的「具体包装」，不用具体包装替代二级题材或场景标签。
+
+矩阵供给徽章的判据统称「供给判断依据」，见 1.2。
+
 ### 1.1 两类互补视图
-1. **视图 A · Tag × 品类供给热力矩阵**（拆为「主题材轴」与「呈现轴」两段，段内按跨品类命中总数降序）：
-   - **全量模式（`full`）列结构**：`标签｜合成｜三消｜混变益智｜模拟经营｜合成供给状态`。标签链接至附录词表。
-   - **`full` 单格内容与方案 B 行下展开**：仅从报告名单（`in_report: true`）取数 `命中产品数` + `该格产品 6 个月 ST 净收入合计`（白名单特例与下载增补位单注，不重复累加跨列产品）+ 按**近 6 个月 ST 净收入降序取前 2 款**代表产品（带产品卡锚点）。单元格首行将款数做成胶囊触发器 `N 款 ▾`；报告名单 0 款但发现池腰部有样本时显示 `— 腰部 N ▾`，报告与腰部全零时保持 `—`。点击胶囊触发器在紧邻行下（`tr.cell-detail`）展开查看该格完整报告名单产品、**具体包装**（`venue_skin`）、另一主轴、叙事摘要及独立虚线分隔的腰部参照名单（腰部仍不计入供给格款数、净收入、热力底色、筛选器或产品卡）。
-   - **仅腰部发现的标签**：签字词表中仅在 120 款标签发现池命中、报告名单零命中的标签保留矩阵行。四个品类格按报告名单标 `—`（`heat_level: "absent"`），发现池腰部有样本的格子显示 `— 腰部 N ▾` 供行下展开参照，不计发现池腰部的款数或收入。标签旁加灰标「仅腰部发现（发现池 N 款）」；其中业态空间轨（`naming_track: "venue_loop"`）右侧「合成供给状态」锁定「需求存疑（样本待观察）」（`niche_watch`），严禁标为「供给不足（合成空白）」，对象操作轨（`naming_track: "object_operation"`）仍保持「仅作衍生参考」（`derivative_ref`）。
+1. **视图 A · Tag × 品类供给热力矩阵**：主题材按业态空间轨、对象操作轨拆成两张静态表。呈现启用且有呈现行时，独立呈现表排在两张主题材表之后。
+   - **`full` 候选品类列**：合成、三消、混变益智、模拟经营。各表分别折去全零品类列。标签链接至附录词表。
+   - **主题材单格与方案 B 下钻**：胶囊显示 `TOP30 N 款（其中报告 M 款）`。净收入和前两款代表产品仍取完整报告名单，代表产品按近 6 个月 ST 净收入降序。行下明细分为主榜前十报告产品和「TOP30 之外值得关注」，发现池第十一到三十名的非报告产品另列参照。
+   - **仅在发现池命中的标签**：签字词表中仅在 120 款标签发现池命中、报告名单零命中的标签保留矩阵行。报告名单零命中时，热力级别为 `absent`。主题材格的报告名单命中与发现池参照均为零时显示 `—`；有参照时仍可由胶囊展开。行旁灰标为「仅十一到三十名发现」。
+   - **历史兼容注记**：旧称「仅腰部发现」对应现版的「仅十一到三十名发现」。业态空间轨仍锁定「需求存疑（样本待观察）」，对象操作轨仍为「仅作衍生参考」。新版两张主题材表的观察标记与下钻不再使用「头部／腰部」称谓。
    - **四档热力着色**：
-     - `0 款` → `heat_level: "absent"`（虚线浅灰，显示 `—`）
+     - `0 款` → `heat_level: "absent"`（虚线浅灰）。主题材格的报告名单命中为 0 款、发现池第十一到三十名有命中时，仍显示 `TOP30 N 款（其中报告 0 款）` 胶囊和 `US$ 0.00`。仅报告名单命中、发现池参照与净收入均为零的纯空格显示 `—`。
      - `1 款` → `heat_level: "singleton"`（浅琥珀）
      - `2–3 款` → `heat_level: "moderate"`（浅绿）
      - `≥4 款` → `heat_level: "crowded"`（深绿）
-   - **`pilot` 单品类降级规则**。仅 `merge` 有打标数据。页面其余三列渲染为 `data-status="missing"`，文案为「待四品类全量扩充」。外部 `supply_matrix.json` 的 `cells` 仅填写 `enabled_subgenres` 启用的品类格，按名册 `primary_subgenre` 归类。试点的组合统计见视图 B。
-2. **视图 B · 高频「主题材 × 呈现」二元组合对照表**：
+   - **`pilot` 单品类规则**：只核算合成（`merge`）。矩阵不设其余三品类列，其余品类的缺失说明留在品类明细区。`cells` 仅填写 `enabled_subgenres` 启用的品类格，按名册 `primary_subgenre` 归类。呈现启用时，试点的组合统计见视图 B。
+2. **视图 B · 高频「主题材 × 呈现」二元组合对照表（呈现启用时）**：
    - `full` 用于观察同一题材在不同画风与渲染形态中的供给差，按报告名单（`in_report: true`）展示组合的命中款数与代表产品。`pilot` 展示合成样本中各命中组合的款数与代表产品。
 
 ### 1.2 右侧「合成供给状态」双轨 7 档量化判据
@@ -30,11 +44,11 @@
 | **供给充足（合成常规）** | `merge_regular` | 合成 2 款（业态空间轨或呈现轴） |
 | **供给不足（合成空白）** | `spillover_gap` | 业态空间轨（或呈现轴）合成 0 款，其余三类合计 ≥2 款，且其余三类命中产品 6 个月 ST 净收入合计 ≥ $20M |
 | **供给不足（合成偏少）** | `low_supply` | 合成 1 款且其余三类合计 ≥2 款。业态空间轨先判 `merge_proven`。呈现轴按款数判定 |
-| **需求存疑（样本待观察）** | `niche_watch` | 其余未达上述门槛情形（含他类样本不足或打标未覆盖，严禁包装成蓝海推荐）；仅在 120 款发现池命中、报告名单四品类全零的业态空间轨「仅腰部发现」观察行也锁定此状态 |
+| **需求存疑（样本待观察）** | `niche_watch` | 其余未达上述门槛情形（如他类样本偏少或打标缺失）。仅在 120 款发现池命中、报告名单四品类全零的业态空间轨观察行也锁定此状态 |
 
 `full` 在矩阵样本说明后紧接一段合成供给状态判据脚注，说明双轨判级口径、**七档细分状态**及其判定条件。呈现轴（`presentation`）仅按报告名单适用后五档 `crowded`、`merge_regular`、`spillover_gap`、`low_supply` 和 `niche_watch`，跳过对象操作轨的 `derivative_ref` 与主榜单品的 `merge_proven`。`pilot` 只在合成列填实测供给，省略「合成供给状态」列和判据脚注。
 
-先核对打标覆盖与主题材 `naming_track`，再按表取一个状态。打标未覆盖、无法判定时用「需求存疑（样本待观察）」。仅在 120 款发现池命中、报告名单四品类全零的业态空间轨「仅腰部发现」观察行锁定「需求存疑（样本待观察）」，不得标为「供给不足（合成空白）」或包装成蓝海推荐；对象操作轨即便报告零命中但仅腰部有样本仍保持「仅作衍生参考」。
+先核对打标覆盖与主题材 `naming_track`，再按表取一个状态。打标资料不足时用「需求存疑（样本待观察）」。仅在发现池命中的观察行按 1.1 的轨道规则判定。禁止把这类观察行标成合成空白或用作立项推荐。
 
 ### 1.3 矩阵读数与来源对应
 
@@ -43,31 +57,95 @@
 | 矩阵行 | 以受控词表的 `tag_id` 匹配，公开显示中文标签 |
 | 主题材组 | 显示**一级题材**分组标题（取自 `primary_domains` 共 11 个一级题材，含「城镇与地标」`town_community`、「动物」`animals`、「悬疑探案」`mystery_crime` 与「工业与交通」`industry_transport` 等），命中与读数仍落在**二级题材**行 |
 | 品类归属 | 按名册的 `primary_subgenre` 对到品类格，供给格取报告名单（`in_report: true`），排除 `discovery_waist` |
-| 产品款数 | 只计报告名单（`in_report: true`）内的命中产品，同一标签、同一品类内按 `unified_app_id` 计一次，胶囊触发器显示 `N 款 ▾`；腰部产品只在 `— 腰部 N ▾` 的行下展开块参照展示，不计入供给格款数 |
+| 产品款数 | `count` 为完整报告名单中的命中款数，同一标签、同一品类内按 `unified_app_id` 计一次。主题材胶囊另用 `top30_count` 和 `report_count`，不以 `count` 代替 |
 | 收入读数 | 从 `market_result.json` 绑定该格命中且在报告名单内（`in_report: true`）的产品的 6 个月 ST 净收入 |
 | 代表产品 | 按该格命中且在报告名单内（`in_report: true`）产品的近 6 个月 ST 净收入降序取前 2 款，链接到同一款产品卡 |
-| 零命中 | 报告与腰部全零时显示 `—`；报告名单零命中但发现池腰部有样本时显示 `— 腰部 N ▾` 供行下展开。仅在 120 款发现池命中、报告名单全零的标签保留矩阵行，旁注「仅腰部发现（发现池 N 款）」 |
+| 零命中 | 主题材格的报告名单命中与发现池参照均为零时显示 `—`。仅在发现池命中的标签保留观察行 |
 | 未覆盖 | 保留缺失说明，不能用 `—` 代替 |
-| 合成供给状态 | 按 1.2 核对该行的 `naming_track`、打标覆盖与相关品类读数，显示中文状态。仅在 120 款发现池命中、报告名单全零的观察行旁注「仅腰部发现（发现池 N 款）」：业态空间轨状态锁定「需求存疑（样本待观察）」，对象操作轨维持「仅作衍生参考」 |
+| 合成供给状态 | 按 1.2 核对该行的 `naming_track`、打标覆盖与报告名单读数。观察行的状态见 1.1 的历史兼容注记 |
 
 外部 `supply_matrix.json` 在 `theme_rows` 与 `presentation_rows` 中按 `tag_id` 逐行对应重算矩阵，`cells` 的键须与 `enabled_subgenres` 一致。`full` 的每行必填非空字符串 `signal_code`，且须与编译器重算值一致。
 
-视图 A 在 `full` 模式下按报告名单（`in_report: true`）的跨品类命中总数在各段内降序排列，跨列重复的产品只计一次。全零的「仅腰部发现」观察行排在段末，可按发现池命中数降序排列。
-视图 B 在 `full` 模式下取同一批报告名单（`in_report: true`）的打标样本。同一款产品同时具有两个标签时计入该组合。
+| `supply_matrix.json` 字段 | 含义 |
+|---|---|
+| `theme_rows[].naming_track` | 主题材所属轨道：`venue_loop`（业态空间轨）或 `object_operation`（对象操作轨） |
+| `cells[sg].top30_count` | 胶囊的 N：本格主榜前十报告产品与发现池第十一至第三十名非报告产品的合计 |
+| `cells[sg].report_count` | 胶囊的 M：N 中已入报告名单的主榜前十命中款数 |
+| `cells[sg].report_products` | 主榜前十命中的报告产品，按 `subgenre_rank` 升序 |
+| `cells[sg].offlist_report_products` | 命中且在报告名单内、无榜位或排在第 30 名之后的产品 |
+| `cells[sg].count` | 完整报告名单命中总款数，供热力着色、`_validate_matrix_cells` 与机会卡供给校验使用 |
+| `cells[sg].revenue_6m_usd` | 完整报告名单命中产品的 6 个月 ST 净收入合计。合成供给状态也按完整报告名单核算 |
 
-`full` 在矩阵下方显示以下说明，其中 `[报告名单款数]` 取实际报告名单款数。
+跨品类融合产品仍按名册的 Sensor Tower 主类计入大盘、CR10 与矩阵格。Township 沿用模拟经营（`simulation`）归属，不改归三消（`match_3`）。各项统计照常核对该产品的入榜资格。
 
-本矩阵以 120 款标签发现池收敛词表，本表的 [报告名单款数] 款样本覆盖四品类主榜前 10、下载增补位、白名单特例与近一年新品的并集，各品类格的产品款数与 6 个月 ST 净收入仅按报告名单核算，点击单元格内「N 款 ▾」或「腰部 N ▾」胶囊可在行下展开多格并行对照，查看具体包装与发现池腰部参照（腰部产品不计入供给款数与净收入）；仅在发现池命中、报告名单零命中的词条保留观察行并旁注「仅腰部发现」，业态空间轨状态锁定「需求存疑（样本待观察）」，对象操作轨维持「仅作衍生参考」；「供给不足（合成空白）」仅表示报告名单内无对应产品，不代表市场腰部无供给。混变益智与合成、三消、模拟经营维度正交，不与其余三类相加求和。
+机会卡或跨品类分析若要引用 Township 的独立三消循环，只引用本轮语料实际记录的 `fusion_secondary` 标注 `independent_match3_loop`。这条标注说明融合玩法，不把模拟经营产品的三消副循环计入三消主榜。
 
-市场盘面的品类横比表下方也显示这句正交提醒。
+新增的两项计数与两份产品清单只写在主题材的品类格。主题材表按一级题材分组，组内沿用报告名单命中总数降序。跨列重复的产品只计一次。
+呈现启用时，视图 B 在 `full` 模式下取同一批报告名单（`in_report: true`）的打标样本。同一款产品有实机图且同时具有两个标签时计入该组合。
 
-`pilot` 在同一位置说明合成单品类的实际冻结样本数与覆盖范围。
+`full` 用 120 款标签发现池收敛词表，报告名单由四品类主榜前 10、下载增补位、白名单特例与近一年新品合并去重。矩阵说明中的报告名单款数取实际值，不把非报告产品计入净收入。混变益智与合成、三消、模拟经营维度正交，不与其余三类相加求和。市场盘面的品类横比表也显示这条提醒。
+
+`pilot` 只覆盖合成品类。报告名单由合成主榜前十和入选的近一年新品合并去重，不设下载增补位或白名单特例。
+
+#### `scene_tags.json` 契约（云端产出，本地不编造）
+
+云端把场景标签写入 `research/data/scene_tags.json`。该文件独立于按确定规则重算的 `supply_matrix.json`。`rows` 是以 `tag_id` 为键的对象，键须与 `object_operation` 对象操作轨矩阵行完全一致，每行填写 2–3 条场景标签。
+
+| 字段 | 填写规则 |
+|---|---|
+| `source_tag_id` | 填本行的 `tag_id` |
+| `place`、`loop`、`conflict` | 分别填写场所、循环一句和冲突引子，均为非空字符串 |
+| `evidence_level` | 填「已观察事实」「转译假设」或「待核问题」 |
+| `unified_app_id`、`source`、`source_locator` | 已观察事实须填写三项。产品 ID 须在名册与打标语料中均可查到 |
+| `metric_ref` | 有市场读数时必填，填写非空指标引用 ID。无市场读数时省略该键，不填 `null`。 |
+
+`source_locator` 用冒号分成三段。第一段前缀须与 `source` 对应，第二段须与 `unified_app_id` 完全相同。第三段按下列规则回查。
+
+- 商店描述句用 `desc:<unified_app_id>:<整句原文>`，评论摘录用 `review:<unified_app_id>:<整句原文>`。归一空白后，第三段须与该产品在 `tagged_corpus.json` 中对应来源的一条整句引文相等。
+- 截图图序用 `shot:<unified_app_id>:<NN_NN>`。第三段由两组两位数字组成，首组须在该产品的截图图序清单中。
+
+文件缺失时，表 2.1b 每行保留「场景标签（待生成）」占位。表注写「场景标签为 AI 发散成果，仅供参考」。
+
+最小结构示例包含一行两条标签。提交时按实际矩阵补齐其余对象操作行。
+
+```json
+{
+  "rows": {
+    "<对象操作 tag_id>": [
+      {
+        "source_tag_id": "<对象操作 tag_id>",
+        "place": "<场所>",
+        "loop": "<循环一句>",
+        "conflict": "<冲突引子>",
+        "evidence_level": "已观察事实",
+        "unified_app_id": "<unified_app_id>",
+        "source": "商店描述句",
+        "source_locator": "desc:<unified_app_id>:<整句原文>",
+        "metric_ref": "<指标引用 ID>"
+      },
+      {
+        "source_tag_id": "<对象操作 tag_id>",
+        "place": "<场所>",
+        "loop": "<循环一句>",
+        "conflict": "<冲突引子>",
+        "evidence_level": "转译假设"
+      }
+    ]
+  }
+}
+```
 
 ---
 
 ## 二、立项机会卡（`research/data/opportunities.json`）
 
-看板第 2 区分为「2.1 跨品类标签供给矩阵」和「2.2 立项方向候选」。2.1 展示矩阵、样本说明和判据脚注，二元组合表收在折叠层。2.2 展示机会卡或试点占位屏。
+看板第 2 区分为「2.1 跨品类标签供给矩阵」和「2.2 立项方向候选」。2.1 展示矩阵、样本说明和判据脚注。呈现启用时，二元组合表收在折叠层。2.2 展示机会卡或占位说明。
+
+开放的 `L2` 缺项按 `affected_claim_types` 划分。用数组逐项列受影响的判断。只涉及「呈现占比」「代表作」「建议呈现」的归呈现域，涉及其他判断的归核心域。`allowed_release_scope` 用一句话写清暂停与可发布的内容。例如「暂停呈现矩阵、主题材 × 呈现组合与建议呈现。主题材供给矩阵与机会卡可发布。」
+
+- 只有呈现域缺项时，发布主题材供给矩阵与机会卡，收起呈现矩阵行、主题材 × 呈现组合及建议呈现。
+- 有核心域缺项时，收起机会卡和矩阵供给状态，第 2.2 节保留停用说明。第 2 节按缺项编号列出暂停范围和原因。
+- 开放缺项未填 `affected_claim_types` 时按核心域处理。机会卡非空时编译退出 `2` 并报缺项编号。机会卡为空时输出页面，并在第 2.2 节显示「L2 缺项未关闭，机会卡与矩阵信号已停用」。
 
 - **`pilot` 占位**。占位屏只列三项，分别为判据、所需数据和启用阈值。判据沿用本章全量判据，所需数据包括四品类月序列、受控打标与每张机会卡的证据。完整机会卡启用阈值按 `configs/subgenres.json` 的 `opportunity_enable_conditions` 执行，四品类零缺月、盲检达标、低置信项全部裁决、每张卡都有证据四项须同时成立。该档允许 `opportunities.json` 的 `cards` 为空数组，例如 `{"preset": "pilot", "cards": []}`。
 - **`full` 完整机会卡**。输出 **4–6 张**，确立两类并存且每类各 **2–3 张**（「可直接参考的题材组合」`direct_reference` 与「跨品类衍生题材组合」`cross_genre_derivative`），每张填齐下表全部必填字段，缺栏时编译校验报错。启用完整机会卡时，编译器要求 `tagged_corpus.json` 已通过盲检且无未裁决的 `confidence == "low"` 产品，并检查各 `enabled_subgenres` 启用品类的月度净收入和下载零缺月。样本榜单中的缺席只说明榜单现状。
@@ -76,17 +154,18 @@
 
 | 序号 | JSON 字段 | 必填内容与写法要求 |
 |---:|---|---|
-| 1 | `opp_id`、`opportunity_type`、`title`、`target_tag_ids`、`derived_merge_space` | 唯一 ID（如 `opp_01`）；`opportunity_type` 填 `direct_reference`／`可直接参考的题材组合`（2–3 张）或 `cross_genre_derivative`／`跨品类衍生题材组合`（2–3 张）；`title` 按所属类别写「一级题材 › 二级题材」或新衍生空间／经营命题（禁照搬操作标签名）；`target_tag_ids` 为 1–3 个唯一非空字符串，均须为受控 `tag_id`。至少含 1 个对应轨道的 `theme_primary`，且每个 `theme_primary` 源锚点在报告名单至少命中 1 款；衍生类卡另必填非空 `derived_merge_space` |
+| 1 | `opp_id`、`opportunity_type`、`title`、`target_tag_ids`、`derived_merge_space` | 唯一 ID（如 `opp_01`）；`opportunity_type` 填 `direct_reference`／`可直接参考的题材组合`（2–3 张）或 `cross_genre_derivative`／`跨品类衍生题材组合`（2–3 张）；`title` 按所属类别写「一级题材 › 二级题材」或新衍生空间／经营命题（禁照搬操作标签名）；`target_tag_ids` 为 1–3 个唯一非空字符串，均须为受控 `tag_id`。停用呈现轴时只填主题材和有实证的融合词。至少含 1 个对应轨道的 `theme_primary`，且每个 `theme_primary` 源锚点在报告名单至少命中 1 款；衍生类卡另必填非空 `derived_merge_space` |
 | 2 | `benchmark_products`、`supply_gap_metrics` | `benchmark_products` 在 `full` 必填非空对象数组 `[{"unified_app_id": "...", "subgenre_id": "..."}]`（全为报告名单内且命中目标标签，至少 1 款非合成品类产品命中本卡 `theme_primary` 源锚点，其名册 `primary_subgenre != "merge"`）；`supply_gap_metrics` 列合成当前供给读数与已验证品类的代表产品及 6 个月 ST 净收入。所填的 `merge_count`、`other_count` 与 `other_revenue_6m_usd` 须与重算矩阵一致，收入容差为 0.01 美元。多个源锚点按其报告名单命中的去重并集计算。**所有 ST 数值以 `metric_ref` 指向 `market_result.json`** |
 | 3 | `new_release_validation` | `linked_new_app_ids` 为数组，有引用时每项须为 Stage 1 核验的近 12 个月新品（写明验证还是推翻该方向，附产品锚点与近 3 月绝对增量）；数组为空时，**必须显式填 `status: "unvalidated_cross_category_inference"` 与文案「暂无近 12 月新品验证，属存量跨品类推断」** |
 | 4 | `merge_fit_conditions`、`order_carrier` | `merge_fit_conditions` 为 2–3 条非空字符串组成的数组，从合成核心体验出发写成立条件（棋盘 48px 图块辨识度、6–8 阶合成链自然度、订单与局外装修/剧情推进咬合方式）；`order_carrier` 为两类卡共有的**必填**非空字符串，设想二合棋盘可承载的订单载体与产出链 |
-| 5 | `merge_waist_counterexamples`、`counterexamples_and_costs` | `merge_waist_counterexamples` 为**必填**非空对象数组（`[{"unified_app_id": "...", "app_name": "...", "note": "..."}]`，每条必填非空 `note`，且至少提供有效合成名册 `unified_app_id` 或非空 `app_name`）；`counterexamples_and_costs`（**主要风险与成本**）必须正面回答「为何合成头部目前缺席或偏少」——点明美术/剧情产能成本、棋盘视觉同质风险、长线付费深度瓶颈或已知反例代价 |
+| 5 | `merge_waist_counterexamples`、`merge_waist_counterexamples_note`、`counterexamples_and_costs` | `merge_waist_counterexamples` 为必填数组。目标题材行有名单外合成产品时，每条反例须填该行产品的 `unified_app_id` 与非空 `note`。目标行合成腰部为空时填 `[]`，同时在 `merge_waist_counterexamples_note` 解释原因。`counterexamples_and_costs`（**主要风险与成本**）说明合成头部缺席或偏少的原因，写明美术或剧情产能成本、棋盘视觉同质风险、长线付费深度瓶颈或已知反例代价 |
+| 可选 | `analogy_counterexamples` | 跨题材对照数组，每条填写非空 `unified_app_id`、可借鉴点 `borrowable_point` 和差异 `difference` |
 | 6 | `audience_fit_questions`、`min_validation_actions`、`research_angles`、`linked_film_ids` | `audience_fit_questions`（**必填**非空字符串或全部非空字符串的非空数组）列出欧美 35+ 女性受众契合疑问；`min_validation_actions` 为 1–3 条非空字符串组成的数组，写可落地的低成本前置验证动作；`research_angles`（`full` **必填** 3–5 条非空字符串）给出供用研预查证和向本地化专家提单的现实证据检索入口（`pilot` 可留空 `[]`）；`linked_film_ids` 启用影视时绑定 1–2 部 `film_id`，关闭时留空 |
-| 可选 | `recommended_presentation` | 在标题下另列「建议呈现」。可填呈现文案或受控呈现 `tag_id`。省略时取目标标签里的呈现词条 |
+| 可选 | `recommended_presentation` | 呈现启用时，在标题下另列「建议呈现」。可填呈现文案或受控呈现 `tag_id`。省略时取目标标签里的呈现词条。停用时留空 |
 
 ### 2.1 卡片文案与读数
 
-用研团队用这份内部看板筛选待深挖的题材，并向本地化专家提单。`summary_line` 与 `research_angles` 直白写清已有的跨品类证据、待补的证据缺口和检索入口，证据查齐后再定案。
+用研团队用这份内部看板筛选待深挖的题材，并向本地化专家提单。`research_angles` 写待核的证据和检索入口。
 
 「可直接参考的题材组合」（`direct_reference`）承接 `venue_loop` 业态空间轨中他类已有验证、合成报告名单缺席或偏少（且非 `merge_proven`）的可直接迁入题材；「跨品类衍生题材组合」（`cross_genre_derivative`）从 `object_operation` 对象操作轨的跨品类高流水或新品关卡操作提炼爽点，转译出二合新空间整理或经营命题。
 机会卡的品类徽章使用正式中文名，与矩阵列头一致。混变益智品类的徽章写「混变益智」。
@@ -102,15 +181,29 @@
 | 近一年新品表现 | `new_release_validation` |
 | 用研调研方向建议 | `research_angles`（`full` 必填 3–5 条并展示） |
 
-`summary_line` 用一句话写本卡的方向结论，例如「合成样本有 1 款采用该组合，其余品类已验证较高流水」。
+编译器按目标题材行重算报告名单款数，核对 `supply_gap_metrics`，再生成摘要和标杆摘要。多个主题材源行按产品去重。标杆的品类和产品链接来自 `benchmark_products`。手写的 `summary_line` 和 `supply_gap_metrics.benchmark_summary` 可省略。若填了「某品类报告名单 N 款」一类断言，编译器会核对相应品类的重算值。省略品类时按目标行的报告名单总计核对。数值冲突时退出 `2`，报出卡号、字段、手写值和重算值。
+
+编译器检查手写摘要、手写标杆摘要和机会卡连读后的正文。包装名紧接产品名时退出 `2`，报出卡号和字段。两段之间只有空白，或分别落在相邻节点里，也视为粘连。`venue_skin` 和 `app_name` 优先取自对应的 `benchmark_products` 条目。包装缺省时依次查 `tagged_corpus` 和名册，产品名缺省时依次查名册和 `tagged_corpus`。
+
+`order_carrier` 去掉空白和标点后按全文判等。相同的两张卡会被拒收，编译退出 `2` 并报出两个卡号。两张卡可以共用同一组标杆，订单载体归一后仍不同便可通过撞车检查。
+
+候选段的收入、下载、增长等市场读数须通过 `supply_gap_metrics.metric_refs` 引用 `market_result.json` 中的记录。编译器从引用取数，含有手填市场读数的句子留在输入材料中。报告名单款数由矩阵直接重算，合成链的阶数、前置测试样本量等普通数量照常展示。
+
 新品验证文案说明新品支持或推翻了哪个方向，并链接到对应新品卡。
+
+跨品类衍生卡的两段式字段为 `mechanism_evidence`（机制实证）和 `scene_tags`（场景标签）。两项须成对提供，均为非空数组。均缺省时兼容旧卡。只填其一或任一项为空数组时，编译退出 `2`。
+
+`mechanism_evidence` 每项填写非空 `statement`。`scene_tags` 每项填写 `place`（场所）、`loop`（循环一句）和 `conflict`（冲突引子）。两段与表 2.1b 共用 `source_tag_id`（矩阵源行）、`evidence_level`（已观察事实／转译假设／待核问题）、`unified_app_id`（证据产品）、`source`（商店描述句／评论摘录／截图图序）和 `source_locator`（沿用 `desc:`／`review:`／`shot:` 定位格式）。`source_tag_id` 须指向本卡目标标签中的对象操作词。已观察事实按第 1.3 节回查对应产品的整句原文或截图图序。
+
+两段中的市场读数须填写 `metric_ref`，指向本卡 `supply_gap_metrics.metric_refs` 中条目的 `id`、`ref` 或从 0 开始编号的默认名 `mref_<idx>`。
 
 ### 2.2 产品引用与品类核对
 
 机会卡引用的标杆与新品均须属于报告名单（`in_report: true`）并命中本卡目标标签。引用所填的 `subgenre_id` 须与名册 `primary_subgenre` 一致，按该品类核对矩阵所在行。`full` 的标杆中至少 1 款非合成品类产品须命中本卡 `theme_primary` 源锚点。仅在 120 款发现池命中、报告名单全零的「仅腰部发现」观察行不得直接开立项机会卡。
 
 - `benchmark_products` 格式为 `[{"unified_app_id": "...", "subgenre_id": "..."}]`，按报告名单逐项核对产品 ID 和品类。未知 ID、非报告名单产品、品类错填或与矩阵该行不一致均报错。
-- `merge_waist_counterexamples` 中若填了 `unified_app_id`，须能在冻结名册查到且 `primary_subgenre` 必须为 `"merge"`（允许指向合成腰部产品，合成产品卡存在时自动出链）。
+- `merge_waist_counterexamples` 的每条 `unified_app_id` 都须属于目标题材行的 `cells.merge.waist_products`，并在冻结名册中归入 `primary_subgenre: "merge"`。只有产品名或引用其他题材行的产品时，编译会报出机会卡编号及反例下标。
+- 跨题材产品填入 `analogy_counterexamples`。该产品的 `unified_app_id` 应在目标行腰部之外。用 `borrowable_point` 写可借鉴的做法，用 `difference` 写与本卡题材或玩法的差异。
 - 新品用 `new_release_validation.linked_new_app_ids` 引用，按冻结名册核验 `primary_subgenre` 和 `is_new_release: true`。名册有可解析的新品窗口和首发日时，编译器也核对 `effective_launch_date` 是否在窗内（含起止日）。
 
 ### `full` 的 `opportunities.json` 结构示例
@@ -124,10 +217,8 @@
     {
       "opp_id": "opp_01",
       "title": "器物工坊 › 古董修复",
-      "recommended_presentation": "pastel_soft_light",
       "opportunity_type": "可直接参考的题材组合",
-      "target_tag_ids": ["antique_restoration", "pastel_soft_light"],
-      "summary_line": "合成样本有 1 款采用该组合，其余品类已验证较高流水",
+      "target_tag_ids": ["antique_restoration"],
       "benchmark_products": [
         {"unified_app_id": "<标杆产品 ID>", "subgenre_id": "<矩阵该行对应品类 ID>"}
       ],
@@ -135,7 +226,6 @@
         "merge_count": "<合成列实际款数>",
         "other_count": "<他类实际款数>",
         "other_revenue_6m_usd": "<他类近 6 月 ST 净收入总额（美元）>",
-        "benchmark_summary": "对照四品类样本中同时采用该题材与画风的产品",
         "metric_refs": [
           {
             "label": "标杆产品近6月ST净收入",
@@ -160,7 +250,7 @@
       "order_carrier": "修复委托单与待修器物清单：顾客送修传家瓷器、老式怀表与油画框，交付修复成品解锁展厅陈列。",
       "merge_waist_counterexamples": [
         {
-          "unified_app_id": "<合成腰部试水产品 ID（可选）>",
+          "unified_app_id": "<目标行合成腰部试水产品 ID>",
           "app_name": "<合成腰部试水产品名>",
           "note": "早期以单一修缮委托试水但后期图鉴与订单反馈断层，留存承压。"
         }
@@ -190,8 +280,7 @@
       "recommended_presentation": "rounded_bright_volume",
       "opportunity_type": "跨品类衍生题材组合",
       "derived_merge_space": "复古百货货仓与社区杂货店的分拣整理、货架补齐及街角店铺经营命题",
-      "target_tag_ids": ["goods_sort_match", "rounded_bright_volume"],
-      "summary_line": "混变货架杂物归类赛道跑出高下载与流水信号，可转译为二合百货理货经营空间。",
+      "target_tag_ids": ["goods_sort_match"],
       "benchmark_products": [
         {"unified_app_id": "<混变标杆产品 ID>", "subgenre_id": "hybrid_puzzle"}
       ],
@@ -199,7 +288,6 @@
         "merge_count": "<合成列实际款数>",
         "other_count": "<他类实际款数>",
         "other_revenue_6m_usd": "<他类近 6 月 ST 净收入总额（美元）>",
-        "benchmark_summary": "源操作标签在混变益智报告名单多款验证，二合侧无同操作标签直落产品，作为跨品类衍生命题。",
         "metric_refs": []
       },
       "new_release_validation": {
@@ -212,11 +300,13 @@
         "局外以杂货货仓逐格清理并补齐陈列柜为空间推进节拍，自然承接订单消耗。"
       ],
       "order_carrier": "街区顾客采购清单与货仓箱装补货单，合成套装货品完成整架上架。",
-      "merge_waist_counterexamples": [
+      "merge_waist_counterexamples": [],
+      "merge_waist_counterexamples_note": "发现池内暂无命中该题材的名单外合成产品。",
+      "analogy_counterexamples": [
         {
-          "unified_app_id": "<合成腰部试水产品 ID（可选）>",
-          "app_name": "<合成腰部试水产品名>",
-          "note": "曾尝试杂货铺合成但棋盘日用杂物色块杂乱、订单产出线过长导致中后期疲劳。"
+          "unified_app_id": "<目标行腰部之外的跨题材产品 ID>",
+          "borrowable_point": "参考按箱交付、验收后开放下一排陈列柜的节奏。",
+          "difference": "对照产品交付同类家具，这张卡要交付由多种货品组成的补货箱。"
         }
       ],
       "counterexamples_and_costs": [

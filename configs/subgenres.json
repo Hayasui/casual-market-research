@@ -176,6 +176,7 @@
         "rule": "rev_delta_5"
       },
       "public_definition": "Sensor Tower 玩法子类 Match Swap（经典交换三消），不含点消（Match Blast）、线消（Match Chain）与配对消除（Match Pair）。",
+      "cross_genre_scope_note": "跨品类口径说明：本品类仅统计 Sensor Tower 主类为 Match Swap 的产品。以模拟经营为主循环、含独立三消副循环的产品（如 Township）保留在模拟经营统计，不计入本品类大盘与 CR10，另通过融合标签标注。",
       "metadata_reference": {
         "external_play_ids": [
           "10050218",
@@ -587,6 +588,26 @@
         "rule": "rev_delta_3_dl_delta_2"
       },
       "public_definition": "Sensor Tower Game Genre = Simulation 下 Tycoon / Crafting、Time Management、Idler、Simulator 四个休闲及混变（Casual / Hybridcasual）经营子类，排除沙盒、虚拟生活、载具驾驶、繁育与冒险类；另附下载增补位覆盖广告变现占比高的放置经营产品。",
+      "cross_genre_scope_note": "跨品类口径说明：本品类按 Sensor Tower Simulation 主类统计。含独立三消副循环的代表产品（如 Township）保留在本品类大盘与 CR10 内，不转归三消，其副循环通过融合标签与产品卡注记单列披露。",
+      "cross_genre_fusion_annotations": [
+        {
+          "tag_id": "independent_match3_loop",
+          "apply_to_subgenres": [
+            "simulation"
+          ],
+          "card_badge": "独立三消循环",
+          "detail_badge": "跨品类融合",
+          "primary_subgenre_note": "按 Sensor Tower 主类归入模拟经营（计入模拟经营大盘与 CR10，不计入三消）；同时含独立三消副循环，以融合标签独立三消循环并列标注。",
+          "missing_tag_note": "按 Sensor Tower 主类归入模拟经营（计入模拟经营大盘与 CR10，不计入三消）；本轮打标语料未挂接 independent_match3_loop 融合标签，未展示融合徽章。",
+          "anchor_products": [
+            {
+              "app_name": "Township",
+              "unified_app_id": "55c50ce502ac64f9c0002364",
+              "ios_app_id": "638689075"
+            }
+          ]
+        }
+      ],
       "metadata_reference": {
         "external_play_ids": [
           "10040201",
