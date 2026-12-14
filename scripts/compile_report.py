@@ -25,8 +25,11 @@ SKILL_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import common
+from common import GAP_LEVELS, GAP_OPTIONAL_TEXT_FIELDS as _GAP_FALLBACK_FIELDS, is_gap_closed
 from common import ident, months, read, write
 
+from tag_qc import _FACT_PREFIX_BLOCK_RE, _adjudication_fact_prefix
 GAMEPLAY_MARKET_SCOPE = "玩法大盘为合成、三消、模拟经营三类之和。混变益智取产品模型与益智品类的交集，单列展示，不计入该合计。"
 
 APPROVED_INLINE_JS = """document.documentElement.classList.add('js-enabled');
@@ -367,88 +370,25 @@ GAP_COLUMNS = (
 )
 
 
-GAP_LEVELS = ("L1", "L2", "L3")
 L2_PRESENTATION_CLAIMS = {"呈现占比", "代表作", "建议呈现"}
-_GAP_NOTE_PLACEHOLDER_RE = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
-
-
-def _valid_gap_supplement_text(value) -> tuple[bool, str | None]:
-    if not isinstance(value, str) or not value.strip():
-        return False, "须为非空字符串"
-    cleaned = value.strip()
-    if len(cleaned) < 4:
-        return False, f"长度 {len(cleaned)} < 4"
-    placeholder = _GAP_NOTE_PLACEHOLDER_RE.search(cleaned)
-    if placeholder:
-        return False, f"含占位词 {placeholder[0]!r}"
-    return True, None
 
 
 def _read_gap_entries(path):
-    data = read(path)
-    gaps = data.get("gaps") if isinstance(data, dict) else data
-    if not isinstance(gaps, list):
-        raise ValueError("缺项登记须包含缺项数组。")
-    return gaps
+    return common.load_gap_register(path, strict=True)
 
 
 def _validate_gap_entries(gaps):
-    for index, gap in enumerate(gaps, start=1):
-        entry = f"缺项登记第 {index} 条"
-        if not isinstance(gap, dict):
-            raise ValueError(f"{entry}须为 JSON 对象。")
-        if ("id" in gap and "gap_id" not in gap) or ("level" in gap and "impact_level" not in gap):
-            raise ValueError(f"{entry}使用了旧键，请改用 gap_id 与 impact_level。")
-        for field in ("gap_id", "status"):
-            value = gap.get(field)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{entry}的 {field} 须为非空字符串。")
-        lvl = gap.get("impact_level")
-        if lvl not in GAP_LEVELS:
-            raise ValueError(f"{entry}的 impact_level 须为 L1、L2 或 L3。")
-        for opt_field in _GAP_FALLBACK_FIELDS:
-            val = gap.get(opt_field)
-            if val in (None, "", []):
-                continue
-            text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
-            placeholder = _GAP_NOTE_PLACEHOLDER_RE.search(text)
-            if placeholder:
-                raise ValueError(f"{entry}的 {opt_field} 含占位词 {placeholder[0]!r}。")
-        for sup_field in ("supplement_source", "supplement_result"):
-            if gap.get(sup_field) is not None:
-                ok, reason = _valid_gap_supplement_text(gap.get(sup_field))
-                if not ok:
-                    raise ValueError(f"{entry}的 {sup_field} 无效：{reason}。")
-        if lvl == "L3" and any(k in gap for k in ("unified_app_id", "supplement_source", "supplement_result")):
-            uid = gap.get("unified_app_id")
-            if not isinstance(uid, str) or not uid.strip():
-                raise ValueError(f"{entry}（L3 补证）须填写非空字符串 unified_app_id。")
-            for sup_field in ("supplement_source", "supplement_result"):
-                ok, reason = _valid_gap_supplement_text(gap.get(sup_field))
-                if not ok:
-                    raise ValueError(f"{entry}（L3 补证）的 {sup_field} 无效：{reason}。")
+    common.validate_gap_entries(gaps, strict=True)
 
 
 def _load_gap_register(data_dir):
     path = data_dir / "gap_register.json"
-    if not path.is_file():
-        return []
-    gaps = _read_gap_entries(path)
-    _validate_gap_entries(gaps)
-    return gaps
+    return _read_gap_entries(path) if path.is_file() else []
 
 
 def _open_gaps(gaps, level):
     _validate_gap_entries(gaps)
-    for gap in gaps:
-        status = gap["status"].strip().lower()
-        if gap["impact_level"] != level or status in {"closed", "resolved", "已关闭", "已解决"}:
-            continue
-        if status == "superseded":
-            reasons = (gap.get(key) for key in ("superseded_by", "resolution", "reason"))
-            if any(value.strip() if isinstance(value, str) else value for value in reasons):
-                continue
-        yield gap
+    return common.open_gaps(gaps, level)
 
 
 def _open_gap_ids(gaps, level):
@@ -484,14 +424,38 @@ def _gap_cell(value):
     return esc(value) if value not in (None, "") else "—"
 
 
-_HEX_UID_RE = re.compile(r"(?<![\w-])([0-9a-f]{24})(?![\w-])", re.IGNORECASE)
-_GAP_FALLBACK_FIELDS = frozenset({
-    "missing_evidence",
-    "affected_tables",
-    "affected_claim_types",
-    "allowed_release_scope",
-    "release_condition",
-})
+_HEX_UID_RE = re.compile(r"(?<![\w-])([0-9a-f]{24})(?![\w-])", re.IGNORECASE | re.ASCII)
+
+
+def _scan_visible_bare_uids(html_text: str) -> list[str]:
+    hits = []
+    skipped = []
+    void_tags = set("area base br col embed hr img input link meta param source track wbr".split())
+
+    class VisibleTextParser(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag in void_tags:
+                return
+            if skipped or tag in ("script", "style") or ("id", "sources-fold") in attrs:
+                skipped.append(tag)
+
+        def handle_endtag(self, tag):
+            for i in range(len(skipped) - 1, -1, -1):
+                if skipped[i] == tag:
+                    del skipped[i:]
+                    break
+
+        def handle_data(self, data):
+            if skipped:
+                return
+            for match in _HEX_UID_RE.finditer(data):
+                context = data[max(0, match.start() - 24):match.end() + 24]
+                hits.append(f"{match.group(1)} ({context.strip()})")
+
+    parser = VisibleTextParser()
+    parser.feed(html_text)
+    parser.close()
+    return hits
 
 
 def _replace_hex_uids(text: str, all_prod_by_uid: dict) -> str:
@@ -555,8 +519,7 @@ def _resolve_gap_cell(gap: dict, field: str, all_prod_by_uid: dict, comparison_n
     ).strip()
     sg_label = str(comparison_names.get(sg_id) or sg_id).strip()
     lvl = str(gap.get("impact_level") or "").strip()
-    status_norm = str(gap.get("status") or "").strip().lower()
-    is_closed = status_norm in {"closed", "resolved", "已关闭", "已解决"}
+    is_closed = is_gap_closed(gap)
 
     if field == "missing_evidence":
         prefix = f"{sg_label} · " if sg_label else ""
@@ -673,38 +636,6 @@ def _warn_opportunity_categories(card: dict, roster_by_uid: dict, subgenres: dic
 
 
 VALID_NAMING_TRACKS = {"venue_loop", "object_operation"}
-_FACT_PREFIX_BLOCK_RE = re.compile(r"^\s*【主盲核对实值：[^】]*】\s*")
-FACT_PREFIX_AXES = (
-    ("theme_match", "主题材", "primary_theme", "blind_theme"),
-    ("presentation_match", "呈现", "primary_presentation", "blind_presentation"),
-    ("fusion_match", "融合", "primary_fusion", "blind_fusion"),
-    ("narrative_intensity_match", "叙事强度", "primary_narrative_intensity", "blind_narrative_intensity"),
-    ("narrative_match", "叙事类型", "primary_narrative_motif", "blind_narrative_motif"),
-    ("visual_unit_match", "判定单元", "primary_visual_unit", "blind_visual_unit"),
-)
-
-
-def _comp_value_label(val, vocab_map: dict) -> str:
-    if val in (None, ""):
-        return "无"
-    key = str(val)
-    if key in vocab_map:
-        return str(vocab_map[key].get("label_zh") or key)
-    return key
-
-
-def _adjudication_fact_prefix(comp: dict | None, vocab_map: dict) -> str:
-    if not isinstance(comp, dict):
-        return ""
-    parts = []
-    for match_key, axis_label, primary_key, blind_key in FACT_PREFIX_AXES:
-        if comp.get(match_key) is False:
-            p_label = _comp_value_label(comp.get(primary_key), vocab_map)
-            b_label = _comp_value_label(comp.get(blind_key), vocab_map)
-            parts.append(f"{axis_label} 主判「{p_label}」／盲测「{b_label}」")
-    if not parts:
-        return ""
-    return "【主盲核对实值：" + "；".join(parts) + "】"
 
 
 def _opportunity_category_map(blacklist_cfg: dict | None = None) -> dict:
@@ -1025,9 +956,13 @@ def _scene_shot_indexes(uid: str, product: dict, roster_product: dict, pngs: tup
     reviewed = product.get("screenshots_reviewed") or []
     roster_files = roster_product.get("screenshot_files") or []
     for entry in (*reviewed, *roster_files, *pngs):
-        name = Path(str(entry)).name
-        if uid in name and (match := re.search(r"_(\d{2})(?:\.[A-Za-z0-9]+)?$", name)):
-            indexes.add(match[1])
+        path = Path(str(entry))
+        name = path.name
+        if any(part.lower() == "icons" for part in path.parts) or name.lower().startswith("icon_"):
+            continue
+        match = re.fullmatch(rf"(?:app_)?{re.escape(uid)}(?:_(?:ipad|ios|android|supp|supplement))?_(\d{{2,3}})(?:\.[A-Za-z0-9]+)?", name, re.I)
+        if match:
+            indexes.add(match[1].zfill(2))
     return indexes
 
 
@@ -1789,7 +1724,7 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
     if films is None:
         return errors
 
-    if opportunities_enabled:
+    if opportunities_enabled or preset == "pilot":
         default_film_target = {"min": 6, "max": 8} if preset == "full" else {"min": 2, "max": 2}
         film_target = ((subgenres_cfg.get("presets") or {}).get(preset) or {}).get("film_refs_target") or default_film_target
         film_min = int(film_target.get("min", default_film_target["min"]))
@@ -3575,7 +3510,9 @@ def cmd_build(args) -> int:
                 break
             note_text = stripped
         note_text = note_text.lstrip()
-        prefix = _adjudication_fact_prefix(comp, vocab_map)
+        prefix = a.get("fact_prefix")
+        if not isinstance(prefix, str) or not re.fullmatch(r"【主盲核对实值：[^】]+】", prefix):
+            prefix = _adjudication_fact_prefix(comp, vocab_map, []) if comp is not None else ""
         if prefix:
             note_text = f"{prefix}{note_text}"
         adj_items.append(f'<li><strong>{esc(app_display)}</strong>：{esc(note_text)}</li>')
@@ -3674,6 +3611,9 @@ def cmd_build(args) -> int:
     forbid_hits = scan_forbidden_patterns(template_html, workspace_cfg["sanitization_policy"]["forbidden_public_patterns"])
     if forbid_hits:
         raise ValueError(f"desensitization check failed on template: {forbid_hits[:5]}")
+    uid_hits = _scan_visible_bare_uids(template_html)
+    if uid_hits:
+        raise ValueError(f"bare IDs in visible template text: {uid_hits[:5]}")
 
     tpl_path = out_dir / "research/report.template.html"
     tpl_path.write_text(template_html, encoding="utf-8")
@@ -3720,7 +3660,10 @@ def cmd_pack_bundle(args) -> int:
     patterns = workspace_cfg["sanitization_policy"]["forbidden_public_patterns"]
     all_hits = []
     for hp in (ext_html, b64_html):
-        hits = scan_forbidden_patterns(hp.read_text(encoding="utf-8"), patterns)
+        html_text = hp.read_text(encoding="utf-8")
+        hits = scan_forbidden_patterns(html_text, patterns)
+        for uid_hit in _scan_visible_bare_uids(html_text):
+            all_hits.append({"file": hp.name, "bare_uid": uid_hit})
         for h in hits:
             all_hits.append({"file": hp.name, **h})
     if all_hits:

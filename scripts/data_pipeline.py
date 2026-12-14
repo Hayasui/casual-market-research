@@ -26,6 +26,7 @@ SKILL_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import common
 from common import METRIC_SOURCE, digest, ident, months, read, write
 from scopes import decimal_value, month_period, number
 from source_metrics import series_key
@@ -368,13 +369,17 @@ def _load_checked_raw(base_dir: Path, rel_or_abs: str, *, unwrap=True):
     return path, unwrap_mcp_payload(raw) if unwrap else raw
 
 
+def _st_metric_value(row, metric):
+    keys = ("revenue_usd", "revenue", "revenueInUsdAbsolute") if metric == "revenue" else ("downloads", "downloadsAbsolute")
+    return next((decimal_value(row[key]) for key in keys if row.get(key) is not None), None)
+
+
 def _extract_market_monthly(raw_obj, metric: str, target_field: str | None = None,
                             allowed_values: set[str] | None = None,
                             excluded_values: set[str] | None = None) -> dict[str, Decimal]:
     rows = raw_obj.get("data", []) if isinstance(raw_obj, dict) else raw_obj
     if not isinstance(rows, list):
         raise ValueError("market size raw response must contain list data")
-    value_keys = ("revenue_usd", "revenue", "revenueInUsdAbsolute") if metric == "revenue" else ("downloads", "downloadsAbsolute")
     monthly: dict[str, Decimal] = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -389,11 +394,7 @@ def _extract_market_monthly(raw_obj, metric: str, target_field: str | None = Non
         if len(raw_date) < 7:
             continue
         ym = raw_date[:7]
-        val = None
-        for k in value_keys:
-            if row.get(k) is not None:
-                val = decimal_value(row[k])
-                break
+        val = _st_metric_value(row, metric)
         if val is None:
             continue
         monthly[ym] = monthly.get(ym, Decimal("0")) + val
@@ -544,11 +545,6 @@ def _st_metric_files(manifest_section, metric):
     return [files] if isinstance(files, str) else files
 
 
-def _st_metric_value(row, metric):
-    keys = ("revenue", "revenue_usd", "revenueInUsdAbsolute") if metric == "revenue" else ("downloads", "downloadsAbsolute")
-    return next((decimal_value(row[key]) for key in keys if row.get(key) is not None), None)
-
-
 def _read_revenue_ranking(path):
     _, payload = _load_checked_raw(Path.cwd(), path)
     rows = payload.get("data") if isinstance(payload, dict) else payload
@@ -629,7 +625,13 @@ def _load_product_series(manifest, out_dir, window, win_months, retrieved_at, st
                     ids.append(sid)
                 val = _st_metric_value(row, metric)
                 if val is not None:
-                    monthly[metric].setdefault(uid, {})[ym] = val
+                    series = monthly[metric].setdefault(uid, {})
+                    if ym in series and series[ym] != val:
+                        raise ValueError(
+                            f"{path.name}: metric={metric} uid={uid} ym={ym} "
+                            f"conflict: {series[ym]} != {val}"
+                        )
+                    series[ym] = val
 
         for fpath in _st_metric_files(manifest.get("st_daily_performance_metrics") or {}, metric):
             _, raw = _load_checked_raw(out_dir, fpath)
@@ -1157,6 +1159,7 @@ def cmd_build(args) -> int:
                 "cn_ios_only": False,
                 "geo_note": "",
                 "st_game_iq": {},
+                "media_download_errors": [],
                 "icon_file": None,
                 "icon_mime": None,
                 "icon_source_id": None,
@@ -1650,7 +1653,11 @@ def cmd_build(args) -> int:
             if not local_icon and not args.skip_media_download:
                 icon_url = (rank_hit or {}).get("icon_url") or info_data.get("icon_url") or info_data.get("gameIcon")
                 if icon_url:
-                    local_icon, local_mime, _ = _download_image(icon_url, icon_stem)
+                    local_icon, local_mime, err = _download_image(icon_url, icon_stem)
+                    if err:
+                        prod["media_download_errors"].append({
+                            "kind": "icon", "error": strip_url_query(err) if "?" in err else err,
+                        })
             if local_icon and local_mime:
                 prod["icon_file"] = safe_rel_path(local_icon, out_dir)
                 prod["icon_mime"] = local_mime
@@ -1662,7 +1669,11 @@ def cmd_build(args) -> int:
             shot_stem = out_dir / "research/media/screenshots" / f"{eid}_{idx:02d}"
             s_path, _ = _find_existing_local_image(shot_stem)
             if not s_path and not args.skip_media_download and idx <= len(screenshot_urls):
-                s_path, _, _ = _download_image(screenshot_urls[idx - 1], shot_stem)
+                s_path, _, err = _download_image(screenshot_urls[idx - 1], shot_stem)
+                if err:
+                    prod["media_download_errors"].append({
+                        "kind": "screenshot", "index": idx, "error": strip_url_query(err) if "?" in err else err,
+                    })
             if s_path:
                 rel_s = safe_rel_path(s_path, out_dir)
                 prod["screenshot_files"].append(rel_s)
@@ -2061,29 +2072,17 @@ def _parse_gate_summary(raw_arg: str | None) -> dict:
     return parsed
 
 
-def _extract_open_l1_l2_gaps(out_dir: Path) -> dict[str, list[str]]:
+STRICT_GAP_STAGES = frozenset({"stage2_verified", "stage3_done", "stage4_built", "delivered"})
+
+
+def _extract_open_l1_l2_gaps(out_dir: Path, *, strict=True) -> dict[str, list[str]]:
     """Extract unclosed L1/L2 gap IDs using compile_report.py semantics."""
     path, result = out_dir / "research/data/gap_register.json", {"L1": [], "L2": []}
     if not path.is_file():
         return result
-    raw = read(path)
-    if isinstance(raw, dict) and "gaps" not in raw:
-        return result
-    gaps = raw.get("gaps") if isinstance(raw, dict) else raw
-    if not isinstance(gaps, list):
-        raise ValueError("gap_register.json must contain a list of gaps")
-    for idx, gap in enumerate(gaps, 1):
-        if not isinstance(gap, dict):
-            raise ValueError(f"gap_register.json entry #{idx} must be an object")
-        level, gid = gap.get("impact_level"), gap.get("gap_id")
-        if level not in ("L1", "L2"):
-            continue
-        if not isinstance(gid, str) or not gid.strip():
-            raise ValueError(f"gap_register.json entry #{idx} missing gap_id")
-        st = str(gap.get("status") or "").strip().lower()
-        sup = st == "superseded" and any(v.strip() if isinstance(v, str) else v for v in (gap.get(k) for k in ("superseded_by", "resolution", "reason")))
-        if st not in {"closed", "resolved", "已关闭", "已解决"} and not sup:
-            result[level].append(gid)
+    gaps = common.load_gap_register(path, strict=strict)
+    for level in result:
+        result[level] = [gap["gap_id"] for gap in common.open_gaps(gaps, level)]
     return result
 
 
@@ -2304,7 +2303,7 @@ def cmd_checkpoint(args) -> int:
     delivery_obj, corpus_obj = _validate_stage_artifacts(
         out_dir, stage, run_state, subgenres_cfg["presets"],
     )
-    open_gaps = _extract_open_l1_l2_gaps(out_dir)
+    open_gaps = _extract_open_l1_l2_gaps(out_dir, strict=stage in STRICT_GAP_STAGES)
     _, next_stage, refs, flags, _ = _CHECKPOINT_SPECS[stage]
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     completed = list(dict.fromkeys(s for s in (run_state.get("completed_steps") or []) if isinstance(s, str) and s))

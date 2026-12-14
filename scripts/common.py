@@ -41,3 +41,100 @@ def months(start, end):
         result.append(f"{year:04d}-{month:02d}")
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return result
+
+
+GAP_LEVELS = ("L1", "L2", "L3")
+GAP_CLOSED_STATES = frozenset({"closed", "resolved", "已关闭", "已解决"})
+GAP_OPTIONAL_TEXT_FIELDS = (
+    "missing_evidence",
+    "affected_tables",
+    "affected_claim_types",
+    "allowed_release_scope",
+    "release_condition",
+)
+GAP_NOTE_PLACEHOLDER_RE = re.compile(r"同上|如上|同前|见上|\b(?:same\s+as\s+above|ditto)\b", re.IGNORECASE)
+
+
+def _valid_gap_supplement_text(value) -> tuple[bool, str | None]:
+    if not isinstance(value, str) or not value.strip():
+        return False, "须为非空字符串"
+    cleaned = value.strip()
+    if len(cleaned) < 4:
+        return False, f"长度 {len(cleaned)} < 4"
+    placeholder = GAP_NOTE_PLACEHOLDER_RE.search(cleaned)
+    if placeholder:
+        return False, f"含占位词 {placeholder[0]!r}"
+    return True, None
+
+
+def is_gap_closed(gap):
+    status = str(gap.get("status") or "").strip().lower()
+    if status == "superseded":
+        reasons = (gap.get(key) for key in ("superseded_by", "resolution", "reason"))
+        return any(value.strip() if isinstance(value, str) else value for value in reasons)
+    return status in GAP_CLOSED_STATES
+
+
+def load_gap_register(path, *, strict=True):
+    data = read(path)
+    if not strict and data == {}:
+        return []
+    gaps = data.get("gaps") if isinstance(data, dict) else data
+    if not isinstance(gaps, list):
+        raise ValueError("缺项登记须包含缺项数组。")
+    validate_gap_entries(gaps, strict=strict)
+    return gaps
+
+
+def validate_gap_entries(gaps, *, strict=True):
+    for index, gap in enumerate(gaps, start=1):
+        entry = f"缺项登记第 {index} 条"
+        if not isinstance(gap, dict):
+            raise ValueError(f"{entry}须为 JSON 对象。")
+        if ("id" in gap and "gap_id" not in gap) or ("level" in gap and "impact_level" not in gap):
+            raise ValueError(f"{entry}使用了旧键，请改用 gap_id 与 impact_level。")
+        for field in ("gap_id", "status"):
+            value = gap.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{entry}的 {field} 须为非空字符串。")
+        lvl = gap.get("impact_level")
+        if lvl not in GAP_LEVELS:
+            raise ValueError(f"{entry}的 impact_level 须为 L1、L2 或 L3。")
+        for opt_field in GAP_OPTIONAL_TEXT_FIELDS:
+            val = gap.get(opt_field)
+            if val in (None, "", []):
+                continue
+            text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
+            placeholder = GAP_NOTE_PLACEHOLDER_RE.search(text)
+            if placeholder:
+                raise ValueError(f"{entry}的 {opt_field} 含占位词 {placeholder[0]!r}。")
+        fields = ("supplement_source", "supplement_result")
+        required = strict and lvl == "L3" and any(k in gap for k in ("unified_app_id", *fields))
+        if lvl == "L3":
+            entry += "（L3 补证）"
+        if required:
+            uid = gap.get("unified_app_id")
+            if not isinstance(uid, str) or not uid.strip():
+                raise ValueError(f"{entry}的 unified_app_id 须为非空字符串。")
+        for field in fields:
+            if required or gap.get(field) is not None:
+                ok, reason = _valid_gap_supplement_text(gap.get(field))
+                if not ok:
+                    raise ValueError(f"{entry}的 {field} 无效：{reason}。")
+
+
+def open_gaps(gaps, level=None):
+    return [gap for gap in gaps if (level is None or gap["impact_level"] == level) and not is_gap_closed(gap)]
+
+
+def l3_supplemented_uids(gaps):
+    supplemented = set()
+    for gap in gaps:
+        if not isinstance(gap, dict) or gap.get("impact_level") != "L3" or "unified_app_id" not in gap:
+            continue
+        try:
+            validate_gap_entries([gap], strict=True)
+        except ValueError:
+            continue
+        supplemented.add(gap["unified_app_id"].strip())
+    return supplemented
