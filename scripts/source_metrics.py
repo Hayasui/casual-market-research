@@ -18,7 +18,6 @@ def select_cell(key, rows, required=True):
         raise ValueError("market metrics require Sensor Tower")
     cell["evidence_ids"] = list(dict.fromkeys(e for r in rows for e in r["evidence_ids"]))
     values = [decimal_value(r.get("value_decimal", r["value"])) for r in rows]
-    cell["evidence_ids"] = list(dict.fromkeys(e for r in rows for e in r["evidence_ids"]))
     if len({r["scope_signature"] for r in rows}) != 1 or len(set(values)) > 1:
         cell.update(status="conflict", reason="同源同格有不同范围或数值；保留观察，未任选、平均或取最大值", observations=rows)
         return cell

@@ -80,7 +80,7 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 ### `remote` 子代理读图核验与证据链条款
 
 - **首次与换版探针**。首次在本工作区运行或宿主换版本时，用 `isolation: "remote"` 子代理通过 `Read` 核验 1 张当前工作区内的本地实图（要求复述图中可核对细节以确认读图通道可用），无需每次盲测前重复抽检。
-- **日常盲测证据链**。日常盲测在同一独立上下文中全扫已落盘截图并按品类首选顺位锁定判定单元，通过逐款必填 `screenshot_index`、`visual_unit`、`primary_visual_region` 与对应四项可见特征（人物与物体比例、可见材质与光影、色彩饱和度、空间立体感）的 `evidence_quote` 守住读图证据链。
+- **日常盲测证据链**。日常盲测在同一独立上下文中全扫已落盘截图并按品类首选顺位锁定判定单元；呈现轴默认停用，启用时再通过逐款必填 `screenshot_index`、`visual_unit`、`primary_visual_region` 与对应四项可见特征（人物与物体比例、可见材质与光影、色彩饱和度、空间立体感）的 `evidence_quote` 守住读图证据链。
 - **通道失效硬停**。若 `remote` 子代理读图通道失效或无法读取工作区实图，直接硬停并在 `research/data/gap_register.json` 登记 `L1` 缺口，不做手工双会话拼接。
 
 ---
@@ -101,7 +101,7 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 
 执行步骤：
 1. 对每款产品，阅读英文商店描述和过滤后玩家评论，用 Read 按 1 到 5 顺序全扫已落盘截图，先剔除封面、剧情拼贴、人物立绘与功能弹窗，再按品类首选顺位锁定判定单元。逐张按第一节填 image_kind，记录截图序号与观察区域，降级时记录原因。promo_only 不得作为呈现主证。
-2. 用玩家与编辑的具象语言，为每款产品提出 5–8 个候选 Tag，按三个主轴标注 axis，另记叙事强度和按强度联动的母题：
+2. 用玩家与编辑的具象语言，为每款产品提出 5–8 个候选 Tag，按已启用主轴标注 `axis`（呈现轴默认停用，启用时再填 `presentation`），另记叙事强度和按强度联动的母题：
    - theme_primary（主题材：以英文商店描述定业态，截图与评论作核验。二级题材按双轨结构命名：具备明确商业、建设、修复或培育主循环时用业态空间轨「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」，如「餐饮门店经营」「酒店度假村经营」「城镇地标建设」「宅邸庄园翻修」。无店面经营主循环的混变益智、纯棋盘消除、交通疏导与波次讨伐用对象操作轨「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「糖果甜点的棋盘消除」「车场载具的疏导整备」。严禁从定义摘字缩写，禁用裸玩法词。）
    - presentation（启用时填写呈现形式：按人物与物体比例、可见材质与光影、色彩饱和度、空间立体感四项可见特征，从配置冻结的 9 条中选用词名并绑定商店截图。禁止反推渲染技术。未经实证核实，标签名和 ID 禁用 2D/3D。定义禁含题材对象词。）
    - fusion_secondary（除合成棋盘与常规赚币开区域、交单自动装修、三选一换皮外，须有独立可玩决策或副玩法循环。缺实证时留空。Township 等含跨品类副循环的产品保留 Sensor Tower 主类。商店描述、截图或评论证实独立可玩的三消关卡推进副循环时，优先使用规范英文 ID independent_match3_loop。严禁在本槽使用剧情、抉择、故事、悬疑等叙事词。）
@@ -130,10 +130,19 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
     "narrative_motif": null,
     "free_tags": [
       {
+        "axis": "theme_primary",
+        "label_zh": "餐饮门店经营",
+        "label_en": "Restaurant Operations",
+        "evidence_type": "store_desc",
+        "evidence_source_id": "...",
+        "evidence_quote": "≤40 words quote or factual visual observation",
+        "marketing_only": false
+      },
+      {
         "axis": "presentation",
         "label_zh": "圆润亮彩立体",
         "label_en": "Rounded Bright Volume",
-        "evidence_type": "store_desc|store_screenshot|st_review|web_wiki_review|ad_creative",
+        "evidence_type": "store_screenshot",
         "evidence_source_id": "...",
         "evidence_quote": "≤40 words quote or factual visual observation",
         "marketing_only": false,
@@ -146,6 +155,8 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
   }
 ]
 ```
+
+注：`presentation` 对象及其 `screenshot_index`、`visual_unit`、`primary_visual_region`、`visual_unit_fallback_reason` 字段仅启用时填写，默认省略。
 
 ---
 
@@ -396,7 +407,7 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 3. 严禁任何 Tag 仅依赖 marketing_only=true 的买量文案；每个 Tag 至少 1 条非买量实证（store_desc / store_screenshot / st_review / web_wiki_review）。
 4. 每款必须填写 excluded_near_tags（至少 1 条，说明为何排除最接近的次选词。不得含终稿自身 tag_id）、confidence（high | medium | low；材料不足或两词难分时如实标 low）与顶层必填字符串 venue_skin（页面显示名「具体包装」，不带「三级」前缀）：去首尾空白后为 2–8 字平实日常的场景加场所或物件名词（如「小镇海滨餐厅」「甜品烘焙店」「古风茶楼」「社区药房」），严禁写入「帝国」「复仇」「梦幻」「治愈」「史诗」「传奇」「保卫战」「狂潮」「盛宴」「终极」「爆款」「神作」等买量浮夸词或剧情词（含禁词的机构名须改写为中性场所词如「历史博物馆」）。同类场所可以复用包装词。narrative_evidence 不得复制呈现截图描述。
 5. 若签字词表缺少正确用词，在 vocab_gap 记下缺词的轴、候选词与证据，并标 confidence: "low"。严禁硬塞错词。必选槽缺词时，回到同一个词表签字环节，补齐并取得词表增补批复后再重跑该产品。待审记录不得进入终稿校验。
-6. 严格按以下 JSON 结构写入 <输出文件路径>：
+6. 呈现轴默认停用，停用时省略下例中 `slot: "presentation"` 对象，仅填 `theme_primary` 与有实证时的 `fusion_secondary`。严格按以下 JSON 结构写入 <输出文件路径>：
 {
   "products": [
     {
@@ -469,7 +480,7 @@ python -B <Skill目录>/scripts/tag_qc.py validate-tags \
 
 ---
 
-## 五、独立上下文盲态反向证伪重测与 `tag_qc.py` 三项门槛
+## 五、独立上下文盲态反向证伪重测与 `tag_qc.py` 门槛（默认两项，呈现启用时三项）
 
 禁止模型覆盖。只有可核验的 `harness_model_record` 才能支撑模型名披露或跨模型验证；缺记录时严禁写模型名或宣称跨模型验证，统一使用固定披露话术：`独立上下文盲态重测（未指定跨模型覆盖，运行环境不暴露子代理模型标识，不等于跨模型交叉验证）`。首次在本工作区运行或宿主换版本后，按第一节用当前工作区实图重验一次 `remote` 读图通道。
 
@@ -499,7 +510,7 @@ python -B <Skill目录>/scripts/tag_qc.py validate-tags \
 1. 以英文商店描述判定主题材的业态与核心对象，用商店截图与评论样本核验。用 Read 独立按 1 到 5 顺序全扫已落盘截图，逐张记录 screenshot_index 与 image_kind。promo_only 不得作为呈现主证。先剔除封面、剧情拼贴、人物立绘与功能弹窗，再按品类首选顺位锁定判定单元。呈现启用时，presentation 按人物与物体比例、可见材质与光影、色彩饱和度、空间立体感四项可见特征定标，只从签字词表所收的冻结 9 条呈现词中选用英文 ID，并独立写入 screenshot_index、visual_unit、primary_visual_region 与对应 evidence_quote。判为 promo_or_portrait_only 时，产品 confidence 必填 "low"。若读图通道失效无法读取工作区实图，直接硬停并在返回中说明，不做猜测。
 2. 先列出 2 个在词表中最容易混淆、但必须排除的近义词，并为每个排除词写出 1 句基于原文或画面的反证。
 3. 再从剩余受控词中选 1 个 `theme_primary`。有独立玩法实证时可加 1 个 `fusion_secondary`，呈现启用时再选 1 个 `presentation`。每词附非买量证据。融合须有独立可玩决策或副玩法循环，禁用剧情、抉择、故事、悬疑等叙事词。按第四节独立复核叙事强度、母题与证据。缺一级非买量叙事原证时，记「无剧情」并把 narrative_motif 写为 null。盲测回包无需填写 venue_skin（该字段免计入盲测一致率与 Jaccard 分母）。
-4. 将结果按如下 JSON 结构写入 <报告目录>/research/data/blind_retest_output.json。将抽样输入的 blind_retest_input 对象原样带入回包。
+4. 将结果按如下 JSON 结构写入 <报告目录>/research/data/blind_retest_output.json。将抽样输入的 blind_retest_input 对象原样带入回包。呈现轴默认停用时省略 `slot: "presentation"` 对象。
 {
   "protocol": "blind_falsification_first_remote_retest",
   "protocol_disclosure": "独立上下文盲态重测（未指定跨模型覆盖，运行环境不暴露子代理模型标识，不等于跨模型交叉验证）",
@@ -544,7 +555,7 @@ python -B <Skill目录>/scripts/tag_qc.py validate-tags \
 }
 ```
 
-3. **核算三项门槛**：
+3. **核算门槛（默认两项，呈现启用时三项）**：
    ```text
    python -B <Skill目录>/scripts/tag_qc.py evaluate \
      --tags <报告目录>/research/data/tags_final.json \

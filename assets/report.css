@@ -337,7 +337,6 @@ figcaption {
   font-family: ui-monospace, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
-.data-table tr.row-highlight td { background: var(--soft); }
 html.js-enabled table.sortable-table th[data-sort-col] { cursor: pointer; user-select: none; }
 html.js-enabled table.sortable-table th[data-sort-col]::after { content: " ↕"; opacity: 0.45; font-size: 10px; }
 html.js-enabled table.sortable-table th[data-sort-dir="asc"]::after { content: " ↑"; opacity: 1; color: var(--accent); }
@@ -411,7 +410,6 @@ html.js-enabled .dashboard-filter-bar { display: block; }
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.filter-chip.is-active { background: var(--soft); border-color: var(--accent); }
 .is-filter-hidden { display: none !important; }
 
 /* Pure CSS Radio Tabs for Section 2 */
@@ -501,7 +499,6 @@ html.js-enabled .dashboard-filter-bar { display: block; }
   border-color: var(--accent);
   box-shadow: 0 0 0 2px rgba(22, 118, 102, 0.16);
 }
-.product-card.is-filtered-out { display: none; }
 .card-top { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
 .card-top figure.case-icon {
   flex: 0 0 54px;
@@ -962,14 +959,6 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
   margin-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
-.diff-block {
-  min-width: 0;
-  padding: 14px 16px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-.diff-block .data-table { table-layout: fixed; }
 .signoff-shell .data-table th, .signoff-shell .data-table td.num { white-space: normal; }
 .signoff-two-denoms {
   display: grid;
@@ -1064,8 +1053,7 @@ span[data-market-empty] {
   font-size: 11.5px;
 }
 
-.cd-sec-title,
-div[data-drill-offlist] > h4 {
+.cd-sec-title {
   margin: 0 0 4px;
   color: var(--ink);
   font-size: 12px;

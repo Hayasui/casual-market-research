@@ -18,43 +18,44 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
-from common import digest, ident, read
+from common import digest, ident, normalize_raw_file_rel, read
 from report_values import display
 from report_view import E, STYLE
 from tool_results import payload_state
 
 TOKEN = re.compile(r"\[\[(style|sources|metric|cite|chart|image)(?:\s+([^\n]*?))?\]\]")
 PREVIEW_STYLESHEET = '<link rel="stylesheet" href="report.css" data-template-preview>'
-LEGACY_OUTPUTS = ("report.html", "report.base64.html")
 FORBIDDEN_JS_RE = re.compile(
     r"\beval\s*\(|\bnew\s+Function\b|\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bdocument\.write\b|\bimportScripts\b|https?://",
     re.I,
 )
-DEFAULT_SANITIZATION = {
-    "allowed_source_card_fields": ["params", "observation_scope", "url", "retrieved_at", "raw_file"],
-    "strip_param_keys": ["c", "a", "token_sign", "_source", "mcp_trace_id", "mcp_user_question"],
-    "provider_display_map": {
-        "Sensor Tower": "Sensor Tower",
-        "yilan_store_metadata": "应用商店公开元数据",
-        "yilan_ad_creatives": "第三方投放监测素材",
-        "yilan_new_apps": "第三方新游监测索引",
-        "app_store_public": "应用商店公开页",
-        "web_film_plot": "公开维基与影评资料",
-        "web_public": "公开网页资料",
-    },
-}
 
 
 def _load_sanitization_policy():
     cfg_path = Path(__file__).resolve().parents[1] / "configs/workspace.json"
-    if cfg_path.is_file():
-        try:
-            pol = read(cfg_path).get("sanitization_policy")
-            if isinstance(pol, dict):
-                return {**DEFAULT_SANITIZATION, **pol}
-        except (OSError, ValueError):
-            pass
-    return DEFAULT_SANITIZATION
+    try:
+        cfg = read(cfg_path)
+    except FileNotFoundError as exc:
+        raise ValueError(f"workspace config not found: {cfg_path}") from exc
+    except OSError as exc:
+        raise ValueError(f"workspace config unreadable: {cfg_path}: {exc}") from exc
+    except ValueError as exc:
+        raise ValueError(f"invalid JSON in workspace config: {cfg_path}: {exc}") from exc
+    if not isinstance(cfg, dict):
+        raise ValueError(f"workspace config must be a JSON object: {cfg_path}")
+    if "sanitization_policy" not in cfg:
+        raise ValueError(f"workspace config missing sanitization_policy: {cfg_path}")
+    policy = cfg["sanitization_policy"]
+    if not isinstance(policy, dict):
+        raise ValueError(f"sanitization_policy must be a JSON object: {cfg_path}")
+    allowed = policy.get("allowed_source_card_fields")
+    if not isinstance(allowed, list) or not allowed:
+        raise ValueError(f"sanitization_policy.allowed_source_card_fields must be a non-empty list: {cfg_path}")
+    if not isinstance(policy.get("strip_param_keys"), list):
+        raise ValueError(f"sanitization_policy.strip_param_keys must be a list: {cfg_path}")
+    if not isinstance(policy.get("provider_display_map"), dict):
+        raise ValueError(f"sanitization_policy.provider_display_map must be a JSON object: {cfg_path}")
+    return policy
 
 
 def _sanitize_card_details(item, policy):
@@ -68,12 +69,7 @@ def _sanitize_card_details(item, policy):
         if key == "params" and isinstance(val, dict):
             val = {k: v for k, v in val.items() if k not in strip_params and not str(k).startswith("_internal")}
         elif key == "raw_file" and isinstance(val, str):
-            rf = val.replace("\\", "/")
-            if "research/" in rf:
-                rf = "research/" + rf.split("research/", 1)[1]
-            elif rf.startswith("/") or re.match(r"^[A-Za-z]:/", rf):
-                rf = Path(rf).name
-            val = rf
+            val = normalize_raw_file_rel(val)
         elif key == "url" and isinstance(val, str) and "OSSAccessKeyId=" in val:
             parts = urlsplit(val)
             val = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
@@ -518,12 +514,6 @@ def validate(output_dir, inputs, *, base_dir=".", script_mode="zero_js"):
     """Check this delivery against only the explicitly supplied inputs."""
     output = Path(output_dir).resolve()
     html_names, files, metadata, _ = _prepare(inputs, base_dir, script_mode=script_mode)
-    if (html_names != LEGACY_OUTPUTS
-            and not any((output / name).exists() for name in html_names)
-            and all((output / name).is_file() for name in LEGACY_OUTPUTS)):
-        html_bytes = [files.pop(name) for name in html_names]
-        html_names = LEGACY_OUTPUTS
-        files.update(zip(html_names, html_bytes))
     errors = []
     for name, raw in files.items():
         path = output / name

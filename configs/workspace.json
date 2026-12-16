@@ -1,6 +1,38 @@
 {
   "schema_version": "1.0.0",
   "updated_date": "2026-11-26",
+  "package_manifest": {
+    "expected_files": [
+      "SKILL.md",
+      "assets/report.css",
+      "configs/subgenres.json",
+      "configs/tag_blacklist.json",
+      "configs/workspace.json",
+      "references/sensortower-rules.md",
+      "references/stage1-acquisition.md",
+      "references/stage2-tagging.md",
+      "references/stage3-synthesis-films.md",
+      "references/stage4-html-delivery.md",
+      "references/yilan-rules.md",
+      "scripts/chapter_charts.py",
+      "scripts/common.py",
+      "scripts/compile_report.py",
+      "scripts/data_pipeline.py",
+      "scripts/html_delivery.py",
+      "scripts/market_calculations.py",
+      "scripts/report_sections.py",
+      "scripts/report_stage3.py",
+      "scripts/report_values.py",
+      "scripts/report_view.py",
+      "scripts/research_tools.py",
+      "scripts/scopes.py",
+      "scripts/signoff_view.py",
+      "scripts/source_metrics.py",
+      "scripts/stage_lifecycle.py",
+      "scripts/tag_qc.py",
+      "scripts/tool_results.py"
+    ]
+  },
   "paths": {
     "default_report_subdir": "reports",
     "report_root_resolution": "explicit_out_dir_else_cwd_reports",
@@ -65,6 +97,7 @@
     "extra_screenshots_and_ad_covers": "on_demand_when_style_or_gameplay_ambiguous",
     "embed_in_standalone_html": "icons_and_svg_only",
     "max_embedded_icon_px": 96,
+    "max_embedded_icon_px_enforcement": "css_48px_render_and_3mb_standalone_cap",
     "html_visual_qa_tool": "chromium-headless",
     "require_explicit_degradation_notice_without_screenshots": true
   },

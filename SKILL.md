@@ -4,7 +4,7 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 ---
 
 # 休闲品类 Tag 市场研究与立项看板
-当前版本：v0.3.1
+当前版本：v0.4.0
 
 服务休闲游戏（优先合成）立项选题。离线 HTML 看板依次展示概览、市场盘面、标签分布矩阵与立项方向、品类明细、高增新品观察、影视参考（开启时）和附录。概览一屏呈现，详细内容可展开阅读。
 
@@ -18,14 +18,14 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 
 - 路径、读图与脱敏边界：[configs/workspace.json](configs/workspace.json)
 - 四品类 ST 标签过滤、排除项、下载增补开关与 `pilot`/`full` 预设：[configs/subgenres.json](configs/subgenres.json)
-- 三轴槽位、叙事强度与母题、禁泛词黑名单、词表规模与盲态抽检门槛：[configs/tag_blacklist.json](configs/tag_blacklist.json)
+- 三轴槽位（呈现轴默认停用）、叙事强度与母题、禁泛词黑名单、词表规模与盲态抽检门槛：[configs/tag_blacklist.json](configs/tag_blacklist.json)
 
 | 预设 | 覆盖范围 | 受控词表 / 抽检 | 机会卡 / 影视 | HTML 脚本模式 | 中间节点与续跑 |
 |---|---|---|---|---|---|
 | `pilot`（默认首跑） | 合成（`merge`）单品类 | 12–20 词 / 抽 5 款 | 机会卡占位。影视参考默认关闭（`enable_film_refs: false`），开启后选两部作现状对照 | **严格零 `<script>`**（纯 CSS Tab + `<details>`） | 仅词表签字 1 次中间节点。签字交付单页零脚本 HTML `tag_vocab_signoff.html`，其余阶段同会话推进或按 `checkpoint` 续跑 |
 | `full` | 合成、三消、混变益智、模拟经营四品类全量采用双层名单，包括 120 款标签发现池（每品类 30 款，用于打标富化与词表收敛）和报告名单（`in_report: true`，用于大盘供给、矩阵计数、产品卡、排行图与 CR10，不设腰部卡；实际款数以 `product_roster.json` 的 `stats.report_products` 为准） | 30–55 词 / 抽 16 款（每品类 4 款，其中报告名单 3 款、发现池腰部 1 款，合计报告名单 12 款、发现池 4 款） | 4–6 张双类机会卡（「可直接参考的题材组合」2–3 张 + 「跨品类衍生题材组合」2–3 张）。影视参考默认关闭（`enable_film_refs: false`），开启后选六到八部 | 允许白名单 ≤150 行无外链内联脚本（禁脚本仍可读） | 仅词表签字 1 次中间节点。签字交付单页零脚本 HTML `tag_vocab_signoff.html`，其余阶段同会话推进或按 `checkpoint` 续跑 |
 
-上表的影视数量只在开启后生效。看板的 HTML 脚本模式按档位执行，词表签字页在两档均为单页静态 HTML。
+上表的影视数量只在开启后生效。看板的 HTML 脚本模式按档位执行，词表签字页在两档均为单页静态 HTML。两档均默认停用呈现轴（`presentation_policy.enabled: false`），不按实机截图打呈现标签。
 
 ## 二、目录黑板、环境自检与阶段收口
 

@@ -382,7 +382,6 @@
         }
       ],
       "whitelist_policy": "tag_gap_exception_only_never_open_match_pair_casual",
-      "whitelist_max": 2,
       "whitelist_exceptions": [
         {
           "app_name": "Match Factory!",
@@ -645,22 +644,13 @@
       "market_overview_reference_subgenres": [
         "merge"
       ],
-      "include_merge_combined_row": false,
       "top_revenue_n": 10,
-      "new_apps_target_per_subgenre": {
-        "min": 3,
-        "max": 5
-      },
       "download_supplement_enabled_subgenres": [],
       "tag_vocab_range": {
         "min": 12,
         "max": 20
       },
       "blind_qc_sample_size": 5,
-      "opportunity_cards_target": {
-        "min": 0,
-        "max": 0
-      },
       "enable_opportunity_cards": false,
       "opportunity_enable_conditions": {
         "all_subgenres_zero_missing_months": true,
@@ -692,12 +682,7 @@
         "hybrid_puzzle",
         "simulation"
       ],
-      "include_merge_combined_row": false,
       "top_revenue_n": 10,
-      "new_apps_target_per_subgenre": {
-        "min": 3,
-        "max": 5
-      },
       "download_supplement_enabled_subgenres": [
         "hybrid_puzzle",
         "simulation"
@@ -713,10 +698,6 @@
       },
       "blind_qc_sample_size": 16,
       "blind_qc_per_subgenre": 4,
-      "opportunity_cards_target": {
-        "min": 4,
-        "max": 6
-      },
       "enable_opportunity_cards": true,
       "opportunity_enable_conditions": {
         "all_subgenres_zero_missing_months": true,

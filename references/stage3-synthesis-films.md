@@ -208,7 +208,7 @@
 
 ### `full` 的 `opportunities.json` 结构示例
 
-尖括号内均为待回填项。生产数据的 `merge_count` 和 `other_count` 按重算结果填整数，`other_revenue_6m_usd` 填美元数值。`metric_refs` 的 `json_pointer` 填实际 `totals` 数组下标，`match.entity_id` 取名册的 `entity_id`。生产环境须配齐 4–6 张（每类各 2–3 张），下例各示 1 张，影视挂接沿用 3.1 的全量要求。
+尖括号内均为待回填项。生产数据的 `merge_count` 和 `other_count` 按重算结果填整数，`other_revenue_6m_usd` 填美元数值。`metric_refs` 的 `json_pointer` 填实际 `totals` 数组下标，`match.entity_id` 取名册的 `entity_id`。生产环境须配齐 4–6 张（每类各 2–3 张），下例各示 1 张，影视挂接沿用 3.1 的全量要求。`recommended_presentation` 仅呈现启用时填写，默认留空。
 
 ```json
 {

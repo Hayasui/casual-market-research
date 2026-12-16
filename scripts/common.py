@@ -43,6 +43,72 @@ def months(start, end):
     return result
 
 
+def read_skill_version(skill_root: Path | str) -> tuple[str | None, str | None]:
+    try:
+        text = (Path(skill_root) / "SKILL.md").read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as exc:
+        return None, f"failed to read SKILL.md: {exc}"
+    match = re.search(r"(?m)^当前版本[：:]\s*(v?\d+(?:\.\d+){1,3})[ \t]*$", text)
+    if match:
+        return match.group(1), None
+    return None, "SKILL.md missing '当前版本：'"
+
+
+def clean_item_name(text: str, max_len: int) -> str:
+    text = text.strip()
+    if max_len < 1:
+        return ""
+    if len(text) <= max_len:
+        return text
+    main_name = re.split(r"[:：]| - | – ", text, maxsplit=1)[0].rstrip()
+    text = main_name or text
+    if len(text) <= max_len:
+        return text
+
+    end = max_len - 1
+    for word in re.finditer(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:['’._-][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*", text):
+        if word.start() < end < word.end():
+            end = word.start()
+            break
+        if word.start() >= end:
+            break
+    return text[:end].rstrip() + "…"
+
+
+def normalize_raw_file_rel(raw_file: str) -> str:
+    rf = str(raw_file).replace("\\", "/")
+    if "research/" in rf:
+        return "research/" + rf.split("research/", 1)[1]
+    if rf.startswith("/") or re.match(r"^[A-Za-z]:/", rf):
+        return Path(rf).name
+    return rf
+
+
+FACT_PREFIX = "【主盲核对实值："
+
+
+def strip_fact_prefix(text: str) -> tuple[str, str]:
+    s = text.lstrip() if isinstance(text, str) else ""
+    if s.startswith(FACT_PREFIX):
+        depth = 0
+        for end, char in enumerate(s):
+            if char == "【":
+                depth += 1
+            elif char == "】":
+                depth -= 1
+                if depth == 0:
+                    return s[:end + 1], s[end + 1:].lstrip()
+    return "", str(text or "")
+
+
+def is_valid_fact_prefix(prefix: str) -> bool:
+    if not isinstance(prefix, str):
+        return False
+    s = prefix.strip()
+    block, _ = strip_fact_prefix(s)
+    return block == s and bool(s[len(FACT_PREFIX):-1].strip())
+
+
 GAP_LEVELS = ("L1", "L2", "L3")
 GAP_CLOSED_STATES = frozenset({"closed", "resolved", "已关闭", "已解决"})
 GAP_OPTIONAL_TEXT_FIELDS = (
@@ -77,7 +143,7 @@ def is_gap_closed(gap):
 
 def load_gap_register(path, *, strict=True):
     data = read(path)
-    if not strict and data == {}:
+    if not strict and isinstance(data, dict) and "gaps" not in data:
         return []
     gaps = data.get("gaps") if isinstance(data, dict) else data
     if not isinstance(gaps, list):
@@ -117,8 +183,9 @@ def validate_gap_entries(gaps, *, strict=True):
             if not isinstance(uid, str) or not uid.strip():
                 raise ValueError(f"{entry}的 unified_app_id 须为非空字符串。")
         for field in fields:
-            if required or gap.get(field) is not None:
-                ok, reason = _valid_gap_supplement_text(gap.get(field))
+            val = gap.get(field)
+            if required or (val is not None and (strict or not (isinstance(val, str) and not val.strip()))):
+                ok, reason = _valid_gap_supplement_text(val)
                 if not ok:
                     raise ValueError(f"{entry}的 {field} 无效：{reason}。")
 

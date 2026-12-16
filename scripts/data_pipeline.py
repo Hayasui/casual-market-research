@@ -30,6 +30,30 @@ import common
 from common import METRIC_SOURCE, digest, ident, months, read, write
 from scopes import decimal_value, month_period, number
 from source_metrics import series_key
+from stage_lifecycle import (
+    AGENT_LEVEL_CHECKS_PENDING,
+    STRICT_GAP_STAGES,
+    _CHECKPOINT_SPECS,
+    _DELIVERY_SCREENSHOTS,
+    _SIGNOFF_HASH_INPUTS,
+    _SignoffMetaParser,
+    _audit_package,
+    _check_artifact,
+    _check_out_dir,
+    _extract_open_l1_l2_gaps,
+    _lifetime_download_batches,
+    _norm_path_str,
+    _parse_gate_summary,
+    _probe_network,
+    _render_handoff_resume,
+    _scan_manifest_paths,
+    _validate_draft_signoff,
+    _validate_stage_artifacts,
+    cmd_checkpoint,
+    cmd_doctor,
+    load_configs,
+    validate_out_dir,
+)
 from tool_results import payload_state
 
 IMAGE_MAGIC = (
@@ -43,35 +67,6 @@ CRASH_NOISE_RE = re.compile(
     re.I,
 )
 CN_ONLY_MARKERS = ("仅中国大陆", "中国大陆", "境内发行", "大陆发行", "CN_ONLY")
-
-
-def load_configs():
-    cfg_dir = SKILL_ROOT / "configs"
-    return (
-        read(cfg_dir / "workspace.json"),
-        read(cfg_dir / "subgenres.json"),
-        read(cfg_dir / "tag_blacklist.json"),
-    )
-
-
-def _norm_path_str(path_value) -> str:
-    return str(path_value).replace("\\", "/").rstrip("/").lower()
-
-
-def validate_out_dir(out_dir: Path, workspace_cfg: dict) -> Path:
-    resolved = out_dir.resolve()
-    raw_norm = _norm_path_str(out_dir)
-    res_norm = _norm_path_str(resolved)
-    skill_norm = _norm_path_str(SKILL_ROOT)
-    if workspace_cfg.get("paths", {}).get("forbid_writing_inside_skill_dir", True):
-        if res_norm == skill_norm or res_norm.startswith(skill_norm + "/"):
-            raise ValueError(f"output directory cannot be inside skill directory: {resolved}")
-    for blocked in workspace_cfg.get("paths", {}).get("readonly_paths_blacklist", []):
-        b_norm = _norm_path_str(blocked)
-        for cand in (raw_norm, res_norm):
-            if cand == b_norm or cand.startswith(b_norm + "/"):
-                raise ValueError(f"output directory hits readonly blacklist: {blocked}")
-    return resolved
 
 
 def shift_ym(ym: str, delta_months: int) -> str:
@@ -128,6 +123,10 @@ def strip_url_query(url: str) -> str:
         return ""
     parts = urlsplit(url)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def _sanitize_error_urls(text: str) -> str:
+    return re.sub(r"https?://[^\s'\"<>]+", lambda m: strip_url_query(m.group(0)), text)
 
 
 def unwrap_mcp_payload(obj):
@@ -189,29 +188,6 @@ def sanitize_id_slug(value: str, prefix: str = "id") -> str:
 
 def normalize_name(name: str) -> str:
     return re.sub(r"[\W_]+", "", str(name or "").lower())
-
-
-def clean_item_name(text: str, max_len: int) -> str:
-    name = text.strip()
-    if len(name) <= max_len:
-        return name
-    name = re.split(r"[:：]| [-–] ", name, maxsplit=1)[0].strip() or name
-    if len(name) <= max_len:
-        return name
-    if max_len <= 0:
-        return ""
-    limit = max_len - 1
-    prefix = name[:limit]
-    if name[limit].isspace() or prefix[-1:].isspace():
-        return prefix.rstrip() + "…"
-    words = prefix.rsplit(maxsplit=1)
-    if len(words) > 1:
-        return words[0] + "…"
-    for match in re.finditer(r"[A-Za-z0-9]+(?:['’_-][A-Za-z0-9]+)*", name):
-        if match.start() < limit < match.end():
-            prefix = name[:match.start()]
-            break
-    return prefix.rstrip() + "…"
 
 
 def parse_date_flexible(raw_val, *, require_day: bool = False) -> str | None:
@@ -598,10 +574,11 @@ def cmd_check_coverage(args) -> int:
 
 
 def _load_product_series(manifest, out_dir, window, win_months, retrieved_at, st_sources, *,
-                         cutoff_date, new_release_end):
+                         cutoff_date, new_release_end, on_duplicate_metric: str = "fail"):
     monthly = {metric: {} for metric in ("revenue", "downloads")}
     source_ids = {metric: {} for metric in monthly}
     first_positive = {}
+    duplicate_audit: list[dict] = []
     daily_min_date = None
     daily_query_start = manifest.get("st_daily_query_start_date")
     for metric in monthly:
@@ -627,10 +604,20 @@ def _load_product_series(manifest, out_dir, window, win_months, retrieved_at, st
                 if val is not None:
                     series = monthly[metric].setdefault(uid, {})
                     if ym in series and series[ym] != val:
-                        raise ValueError(
-                            f"{path.name}: metric={metric} uid={uid} ym={ym} "
-                            f"conflict: {series[ym]} != {val}"
-                        )
+                        if on_duplicate_metric != "latest":
+                            raise ValueError(
+                                f"{path.name}: metric={metric} uid={uid} ym={ym} "
+                                f"conflict: {series[ym]} != {val}"
+                            )
+                        duplicate_audit.append({
+                            "unified_app_id": uid,
+                            "ym": ym,
+                            "metric": metric,
+                            "discarded_value": number(series[ym]),
+                            "kept_value": number(val),
+                            "delta": number(val - series[ym]),
+                            "source_file": safe_rel_path(path, out_dir),
+                        })
                     series[ym] = val
 
         for fpath in _st_metric_files(manifest.get("st_daily_performance_metrics") or {}, metric):
@@ -647,28 +634,7 @@ def _load_product_series(manifest, out_dir, window, win_months, retrieved_at, st
         raise ValueError(
             f"st_daily_performance_metrics coverage starts at {daily_min_date}, must be earlier than cutoff_date {cutoff_date}"
         )
-    return monthly, source_ids, first_positive, daily_min_date, daily_query_start
-
-
-def _lifetime_download_batches(report_products, end_date):
-    products_by_year = {}
-    for uid, product in sorted(report_products.items()):
-        start_date = product.get("publisher_start") or product.get("effective_launch_date") or "2018-01-01"
-        start_date = f"{start_date[:7]}-01"
-        if start_date <= end_date:
-            products_by_year.setdefault(start_date[:4], []).append((uid, start_date))
-
-    batches = []
-    for _, products in sorted(products_by_year.items()):
-        for offset in range(0, len(products), 100):
-            chunk = products[offset:offset + 100]
-            batches.append({
-                "raw_file": f"research/raw/st_lifetime_dl_{len(batches) + 1}.json",
-                "params": {"unified_app_ids": [uid for uid, _ in chunk], "metric": "downloads",
-                           "os": "unified", "regions": [], "start_date": min(start for _, start in chunk),
-                           "end_date": end_date, "date_granularity": "month"},
-            })
-    return batches
+    return monthly, source_ids, first_positive, daily_min_date, daily_query_start, duplicate_audit
 
 
 def cmd_add_lifetime_downloads(args) -> int:
@@ -907,27 +873,141 @@ def _purge_chart_artifacts(charts_dir: Path, chart_id: str) -> None:
         (charts_dir / name).unlink(missing_ok=True)
 
 
-def cmd_build(args) -> int:
-    workspace_cfg, subgenres_cfg, _ = load_configs()
-    out_dir = validate_out_dir(Path(args.out_dir), workspace_cfg)
-    run_state = read(out_dir / "research/run_state.json")
-    preset = args.preset or run_state["preset"]
-    if preset not in subgenres_cfg["presets"]:
-        raise ValueError(f"unknown preset: {preset}")
-    preset_cfg = subgenres_cfg["presets"][preset]
-    manifest = read(Path(args.manifest).resolve())
-    retrieved_at = manifest.get("retrieved_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    geo_label = subgenres_cfg["global_st_defaults"]["geo_scope_public_label"]
-    window = run_state["window"]
-    win_months = run_state["months"]
-    prior_months = months(run_state["prior_3m"]["start"], run_state["prior_3m"]["end"])
-    recent_months = months(run_state["recent_3m"]["start"], run_state["recent_3m"]["end"])
-    cutoff_date = run_state["new_release_cutoff_date"]
-    new_release_end = run_state["new_release_window"]["end"] if "new_release_window" in run_state else window["end"]
-    prov_map = workspace_cfg["sanitization_policy"]["provider_display_map"]
+def _row_excluded_reason(sg_cfg: dict, row: dict, sub_app_tag_overrides: dict[str, dict]) -> str | None:
+    nm_norm = normalize_name(row.get("unified_app_name") or row.get("app_name") or "")
+    for exc in sg_cfg.get("excluded_apps", []):
+        if normalize_name(exc["app_name"]) == nm_norm:
+            return exc["reason"]
+    excl_sub = {e["value"] for e in sg_cfg.get("excluded_sub_genres", [])}
+    for ios_id in row.get("ios_app_ids") or []:
+        ov = sub_app_tag_overrides.get(str(ios_id))
+        if ov and ov.get("sub_genre") in excl_sub:
+            return f"ST美区iOS子类为 {ov['sub_genre']}，按配置排除"
+    return None
 
+
+def _register_product(roster_by_uid: dict[str, dict], uid: str, row: dict, sg_id: str, role: str, *,
+                      subgenre_rank: int | None = None, download_rank: int | None = None,
+                      include_in_auto_cr10: bool = False, public_badge: str = "",
+                      release_stage: str = "global", in_report: bool = True) -> dict:
+    existing = roster_by_uid.get(uid)
+    if existing is None:
+        ios_ids = [str(x) for x in (row.get("ios_app_ids") or []) if str(x)]
+        and_ids = [str(x) for x in (row.get("android_app_ids") or []) if str(x)]
+        cand_keys = [f"appstore_{i}" for i in ios_ids] + [f"googleplay_{p}" for p in and_ids]
+        existing = {
+            "unified_app_id": uid,
+            "entity_id": sanitize_id_slug(uid, "app"),
+            "app_name": row.get("unified_app_name") or row.get("app_name") or uid,
+            "publisher_name": "",
+            "primary_subgenre": sg_id,
+            "subgenre_memberships": [],
+            "roles": [],
+            "in_report": bool(in_report),
+            "subgenre_rank": subgenre_rank,
+            "download_rank": download_rank,
+            "include_in_auto_cr10": include_in_auto_cr10,
+            "is_new_release": role == "new_release",
+            "is_boundary_seat": False,
+            "release_stage": release_stage,
+            "public_badge": public_badge,
+            "ios_app_ids": ios_ids,
+            "android_app_ids": and_ids,
+            "candidate_app_keys": cand_keys,
+            "matched_app_key": None,
+            "m_app_id": None,
+            "publisher_start": None,
+            "cn_ios_only": False,
+            "geo_note": "",
+            "st_game_iq": {},
+            "media_download_errors": [],
+            "icon_file": None,
+            "icon_mime": None,
+            "icon_source_id": None,
+            "screenshot_files": [],
+            "metadata_status": "pending",
+            "yilan_fake_zero_detected": False,
+        }
+        roster_by_uid[uid] = existing
+    elif in_report:
+        existing["in_report"] = True
+    if not existing["publisher_name"]:
+        existing["publisher_name"] = _first_publisher_name(
+            row, "unified_publisher_name", "publisher_name",
+        )
+    if sg_id not in existing["subgenre_memberships"]:
+        existing["subgenre_memberships"].append(sg_id)
+    if role not in existing["roles"]:
+        existing["roles"].append(role)
+    if role == "new_release":
+        existing["is_new_release"] = True
+        existing["release_stage"] = release_stage
+    if subgenre_rank is not None and existing["subgenre_rank"] is None:
+        existing["subgenre_rank"] = subgenre_rank
+    if download_rank is not None and existing["download_rank"] is None:
+        existing["download_rank"] = download_rank
+    if include_in_auto_cr10:
+        existing["include_in_auto_cr10"] = True
+    if public_badge and not existing["public_badge"]:
+        existing["public_badge"] = public_badge
+    return existing
+
+
+def _complete_revenue(series_by_entity, entity_ids, win_months):
+    series = [series_by_entity.get(eid, {}).get(ym) for eid in entity_ids for ym in win_months]
+    return number(sum(series, Decimal("0"))) if series and None not in series else None
+
+
+def _cell_ptr(key_to_total_idx, month_to_pos, win_months, k, ym):
+    return f"/cells/{key_to_total_idx[k] * len(win_months) + month_to_pos[ym]}"
+
+
+class _DerivedLedger:
+    def __init__(self):
+        self.calculations: list[dict] = []
+        self.derived_idx_by_id: dict[str, int] = {}
+        self.next_derived = 0
+
+    def add(self, spec: dict, produced_count: int = 1) -> None:
+        self.calculations.append(spec)
+        self.derived_idx_by_id[spec["id"]] = self.next_derived
+        self.next_derived += produced_count
+
+
+def _has_full_months(entity_monthly_avail, win_months, etype: str, eid: str, *metrics: str) -> bool:
+    return bool(win_months) and all(
+        m in entity_monthly_avail.get((etype, eid, metric), set())
+        for metric in metrics
+        for m in win_months
+    )
+
+
+def _emit_or_purge_dual_axis(out_dir, charts_dir, entity_monthly_avail, win_months, labels_map,
+                             chart_specs_written, eid, chart_id, title) -> None:
+    if _has_full_months(entity_monthly_avail, win_months, "category", eid, "revenue", "downloads"):
+        spec = {
+            "chart": {
+                "id": chart_id,
+                "title": title,
+                "kind": "market_dual_axis",
+                "selectors": [
+                    {"entity_type": "category", "entity_id": eid, "country": "global", "platform": "unified", "metric": "revenue"},
+                    {"entity_type": "category", "entity_id": eid, "country": "global", "platform": "unified", "metric": "downloads"},
+                ],
+            },
+            "data": "../data/market_result.json",
+            "labels": labels_map,
+        }
+        spec_path = charts_dir / f"{chart_id}_spec.json"
+        write(spec_path, spec)
+        chart_specs_written.append(safe_rel_path(spec_path, out_dir))
+    else:
+        _purge_chart_artifacts(charts_dir, chart_id)
+
+
+def _build_market_series(out_dir, manifest, subgenres_cfg, preset_cfg, window, win_months,
+                         retrieved_at, geo_label) -> dict:
     st_sources: dict[str, dict] = {}
-    meta_sources: dict[str, dict] = {}
     records: list[dict] = []
     entity_monthly_avail: dict[tuple[str, str, str], set[str]] = {}
 
@@ -1026,23 +1106,21 @@ def cmd_build(args) -> int:
                 if val is not None:
                     entity_monthly_avail.setdefault(("category", sg_id, metric), set()).add(ym)
 
-    if preset_cfg.get("include_merge_combined_row", False) and subgenres_cfg.get("macro_benchmarks", {}).get("merge_combined_reference"):
-        mc_cfg = subgenres_cfg["macro_benchmarks"]["merge_combined_reference"]
-        comps = mc_cfg["component_subgenres"]
-        if all((c, "revenue") in sub_monthly_cache and (c, "downloads") in sub_monthly_cache for c in comps):
-            for metric in ("revenue", "downloads"):
-                ev_ids = [sub_source_ids[(c, metric)] for c in comps]
-                for ym in win_months:
-                    vals = [sub_monthly_cache[(c, metric)].get(ym) for c in comps]
-                    combined_val = sum(vals, Decimal("0")) if all(v is not None for v in vals) else None
-                    records.append(_make_st_record(
-                        f"rec_merge_combined_{metric[:3]}_{ym.replace('-', '')}",
-                        "category", "merge_combined", metric, ym, combined_val, ev_ids, geo_label,
-                        scope_limitations=[mc_cfg["public_note"]],
-                    ))
-                    if combined_val is not None:
-                        entity_monthly_avail.setdefault(("category", "merge_combined", metric), set()).add(ym)
+    return {
+        "st_sources": st_sources,
+        "records": records,
+        "entity_monthly_avail": entity_monthly_avail,
+        "sub_monthly_cache": sub_monthly_cache,
+        "sub_source_ids": sub_source_ids,
+        "subgenre_breakdown_audit": subgenre_breakdown_audit,
+        "ref_subgenres": ref_subgenres,
+    }
 
+
+def _build_roster_and_new_releases(out_dir, manifest, subgenres_cfg, preset_cfg, run_state, window, win_months,
+                                   prior_months, recent_months, cutoff_date, new_release_end, retrieved_at,
+                                   geo_label, st_sources, records, entity_monthly_avail, sub_monthly_cache,
+                                   ref_subgenres, *, union_audit_arg, on_duplicate_metric) -> dict:
     # 3. Parse sub-app details overrides & yilan category rank index (for m_app_id / icon_url)
     sub_app_tag_overrides: dict[str, dict] = {}
     for ios_id, fpath in (manifest.get("st_sub_app_details") or {}).items():
@@ -1094,12 +1172,13 @@ def cmd_build(args) -> int:
     top_app_files = manifest.get("top_apps", {})
     new_app_files = manifest.get("new_apps", {})
     whitelist_resolved = manifest.get("whitelist_resolved", {})
-    monthly, product_source_ids, first_positive, daily_min_date, daily_query_start = _load_product_series(
+    monthly, product_source_ids, first_positive, daily_min_date, daily_query_start, metric_duplicate_audit = _load_product_series(
         manifest, out_dir, window, win_months, retrieved_at, st_sources, cutoff_date=cutoff_date,
         new_release_end=new_release_end,
+        on_duplicate_metric=on_duplicate_metric,
     )
     union_files = manifest.get("union_audit") or {}
-    union_path = args.union_audit or (union_files if isinstance(union_files, str) else None)
+    union_path = union_audit_arg or (union_files if isinstance(union_files, str) else None)
     if union_path:
         resolved_path, union = _load_checked_raw(out_dir, union_path)
         union_files = {union.get("subgenre_id", "merge"): str(resolved_path)}
@@ -1112,84 +1191,6 @@ def cmd_build(args) -> int:
     new_release_audit = {}
     union_launch_dates = {}
     late_release_reason = "上线晚于 6 个月完整月统计窗末日，暂缺完整月序列"
-
-    def _row_excluded_reason(sg_cfg: dict, row: dict) -> str | None:
-        nm_norm = normalize_name(row.get("unified_app_name") or row.get("app_name") or "")
-        for exc in sg_cfg.get("excluded_apps", []):
-            if normalize_name(exc["app_name"]) == nm_norm:
-                return exc["reason"]
-        excl_sub = {e["value"] for e in sg_cfg.get("excluded_sub_genres", [])}
-        for ios_id in row.get("ios_app_ids") or []:
-            ov = sub_app_tag_overrides.get(str(ios_id))
-            if ov and ov.get("sub_genre") in excl_sub:
-                return f"ST美区iOS子类为 {ov['sub_genre']}，按配置排除"
-        return None
-
-    def _register_product(uid: str, row: dict, sg_id: str, role: str, *,
-                          subgenre_rank: int | None = None, download_rank: int | None = None,
-                          include_in_auto_cr10: bool = False, public_badge: str = "",
-                          release_stage: str = "global", in_report: bool = True) -> dict:
-        existing = roster_by_uid.get(uid)
-        if existing is None:
-            ios_ids = [str(x) for x in (row.get("ios_app_ids") or []) if str(x)]
-            and_ids = [str(x) for x in (row.get("android_app_ids") or []) if str(x)]
-            cand_keys = [f"appstore_{i}" for i in ios_ids] + [f"googleplay_{p}" for p in and_ids]
-            existing = {
-                "unified_app_id": uid,
-                "entity_id": sanitize_id_slug(uid, "app"),
-                "app_name": row.get("unified_app_name") or row.get("app_name") or uid,
-                "publisher_name": "",
-                "primary_subgenre": sg_id,
-                "subgenre_memberships": [],
-                "roles": [],
-                "in_report": bool(in_report),
-                "subgenre_rank": subgenre_rank,
-                "download_rank": download_rank,
-                "include_in_auto_cr10": include_in_auto_cr10,
-                "is_new_release": role == "new_release",
-                "is_boundary_seat": False,
-                "release_stage": release_stage,
-                "public_badge": public_badge,
-                "ios_app_ids": ios_ids,
-                "android_app_ids": and_ids,
-                "candidate_app_keys": cand_keys,
-                "matched_app_key": None,
-                "m_app_id": None,
-                "publisher_start": None,
-                "cn_ios_only": False,
-                "geo_note": "",
-                "st_game_iq": {},
-                "media_download_errors": [],
-                "icon_file": None,
-                "icon_mime": None,
-                "icon_source_id": None,
-                "screenshot_files": [],
-                "metadata_status": "pending",
-                "yilan_fake_zero_detected": False,
-            }
-            roster_by_uid[uid] = existing
-        elif in_report:
-            existing["in_report"] = True
-        if not existing["publisher_name"]:
-            existing["publisher_name"] = _first_publisher_name(
-                row, "unified_publisher_name", "publisher_name",
-            )
-        if sg_id not in existing["subgenre_memberships"]:
-            existing["subgenre_memberships"].append(sg_id)
-        if role not in existing["roles"]:
-            existing["roles"].append(role)
-        if role == "new_release":
-            existing["is_new_release"] = True
-            existing["release_stage"] = release_stage
-        if subgenre_rank is not None and existing["subgenre_rank"] is None:
-            existing["subgenre_rank"] = subgenre_rank
-        if download_rank is not None and existing["download_rank"] is None:
-            existing["download_rank"] = download_rank
-        if include_in_auto_cr10:
-            existing["include_in_auto_cr10"] = True
-        if public_badge and not existing["public_badge"]:
-            existing["public_badge"] = public_badge
-        return existing
 
     # Phase 1: Freeze the report roster across all enabled subgenres.
     phase1_rev_cache: dict[str, tuple[list[dict], int]] = {}
@@ -1221,7 +1222,7 @@ def cmd_build(args) -> int:
             uid = str(row.get("unified_app_id") or "")
             if not uid:
                 continue
-            exc_reason = _row_excluded_reason(sg_cfg, row)
+            exc_reason = _row_excluded_reason(sg_cfg, row, sub_app_tag_overrides)
             if exc_reason:
                 excluded_audit.append({"subgenre_id": sg_id, "app_name": row.get("unified_app_name"),
                                        "unified_app_id": uid, "stage": "top_revenue", "reason": exc_reason})
@@ -1235,7 +1236,7 @@ def cmd_build(args) -> int:
             rank_counter += 1
             claimed_primary_subgenre[uid] = sg_id
             subgenre_top10_uids.add(uid)
-            _register_product(uid, row, sg_id, "top10_revenue", subgenre_rank=rank_counter,
+            _register_product(roster_by_uid, uid, row, sg_id, "top10_revenue", subgenre_rank=rank_counter,
                               include_in_auto_cr10=True, in_report=True)
         phase1_rev_cache[sg_id] = (rev_rows, resume_idx)
 
@@ -1263,7 +1264,7 @@ def cmd_build(args) -> int:
                 uid = str(row.get("unified_app_id") or "")
                 if not uid or uid in subgenre_top10_uids:
                     continue
-                exc_reason = _row_excluded_reason(sg_cfg, row)
+                exc_reason = _row_excluded_reason(sg_cfg, row, sub_app_tag_overrides)
                 if exc_reason:
                     excluded_audit.append({"subgenre_id": sg_id, "app_name": row.get("unified_app_name"),
                                            "unified_app_id": uid, "stage": "download_supplement", "reason": exc_reason})
@@ -1276,7 +1277,7 @@ def cmd_build(args) -> int:
                     continue
                 supp_count += 1
                 claimed_primary_subgenre[uid] = sg_id
-                _register_product(uid, row, sg_id, "download_supplement", download_rank=idx,
+                _register_product(roster_by_uid, uid, row, sg_id, "download_supplement", download_rank=idx,
                                   include_in_auto_cr10=False, public_badge=dl_cfg.get("public_badge", ""),
                                   in_report=True)
 
@@ -1290,7 +1291,7 @@ def cmd_build(args) -> int:
                 continue
             claimed_primary_subgenre.setdefault(uid, sg_id)
             _register_product(
-                uid, res_entry, sg_id, "whitelist_exception",
+                roster_by_uid, uid, res_entry, sg_id, "whitelist_exception",
                 include_in_auto_cr10=bool(exc_item.get("include_in_auto_cr10", False)),
                 public_badge=exc_item.get("public_badge", ""),
                 in_report=True,
@@ -1349,7 +1350,7 @@ def cmd_build(args) -> int:
 
         candidates = []
         for uid, (row, _) in seen_new_uids.items():
-            reason = _row_excluded_reason(sg_cfg, row)
+            reason = _row_excluded_reason(sg_cfg, row, sub_app_tag_overrides)
             if claimed_primary_subgenre.get(uid, sg_id) != sg_id:
                 reason = "已归入优先级更高的品类"
             if row.get("eligibility") == "excluded_republish_or_port":
@@ -1422,7 +1423,7 @@ def cmd_build(args) -> int:
             candidate["selected"] = True
             candidate["seat"] = rank
             claimed_primary_subgenre.setdefault(uid, sg_id)
-            prod = _register_product(uid, row, sg_id, "new_release", release_stage=stage, in_report=True)
+            prod = _register_product(roster_by_uid, uid, row, sg_id, "new_release", release_stage=stage, in_report=True)
             prod.update(
                 new_release_rank=rank, effective_launch_date=candidate["effective_launch_date"],
                 is_boundary_seat=candidate["is_boundary_seat"],
@@ -1460,7 +1461,7 @@ def cmd_build(args) -> int:
                 uid = str(row.get("unified_app_id") or "")
                 if not uid:
                     continue
-                exc_reason = _row_excluded_reason(sg_cfg, row)
+                exc_reason = _row_excluded_reason(sg_cfg, row, sub_app_tag_overrides)
                 if exc_reason:
                     excluded_audit.append({
                         "subgenre_id": sg_id, "app_name": row.get("unified_app_name"),
@@ -1477,7 +1478,7 @@ def cmd_build(args) -> int:
                 if uid in roster_by_uid:
                     continue
                 claimed_primary_subgenre[uid] = sg_id
-                _register_product(uid, row, sg_id, "discovery_waist", subgenre_rank=idx + 1,
+                _register_product(roster_by_uid, uid, row, sg_id, "discovery_waist", subgenre_rank=idx + 1,
                                   include_in_auto_cr10=waist_cr10, in_report=waist_in_report)
                 sg_count += 1
 
@@ -1497,17 +1498,40 @@ def cmd_build(args) -> int:
                 if val is not None:
                     entity_monthly_avail.setdefault(("product", eid, metric), set()).add(ym)
 
-    def complete_revenue(series_by_entity, entity_ids):
-        series = [series_by_entity.get(eid, {}).get(ym) for eid in entity_ids for ym in win_months]
-        return number(sum(series, Decimal("0"))) if series and None not in series else None
-
     report_uids = [uid for uid, prod in roster_by_uid.items() if prod["in_report"]]
-    frozen_roster_revenue = complete_revenue(monthly["revenue"], report_uids)
-    market_cr10_denominator = complete_revenue(
-        {sg_id: sub_monthly_cache.get((sg_id, "revenue"), {}) for sg_id in ref_subgenres}, enabled_sgs[:1],
+    frozen_roster_revenue = _complete_revenue(monthly["revenue"], report_uids, win_months)
+    market_cr10_denominator = _complete_revenue(
+        {sg_id: sub_monthly_cache.get((sg_id, "revenue"), {}) for sg_id in ref_subgenres}, enabled_sgs[:1], win_months,
     )
+    return {
+        "roster_by_uid": roster_by_uid,
+        "excluded_audit": excluded_audit,
+        "cross_column_dedup_log": cross_column_dedup_log,
+        "new_release_audit": new_release_audit,
+        "enabled_sgs": enabled_sgs,
+        "sub_app_tag_overrides": sub_app_tag_overrides,
+        "yl_rank_index_by_name": yl_rank_index_by_name,
+        "yl_rank_index_by_key": yl_rank_index_by_key,
+        "monthly": monthly,
+        "product_source_ids": product_source_ids,
+        "first_positive": first_positive,
+        "daily_min_date": daily_min_date,
+        "daily_query_start": daily_query_start,
+        "metric_duplicate_audit": metric_duplicate_audit,
+        "union_launch_dates": union_launch_dates,
+        "frozen_roster_revenue": frozen_roster_revenue,
+        "market_cr10_denominator": market_cr10_denominator,
+        "report_uids": report_uids,
+    }
 
+
+def _enrich_metadata_and_media(out_dir, manifest, workspace_cfg, roster_by_uid, first_positive,
+                               union_launch_dates, sub_app_tag_overrides, yl_rank_index_by_key,
+                               yl_rank_index_by_name, cutoff_date, retrieved_at, st_sources, prov_map, *,
+                               skip_media_download: bool) -> dict:
+    meta_sources: dict[str, dict] = {}
     # 6. Per-product metadata enrichment, fake-zero checks, materials, reviews, icons & screenshots
+    yl_info_map = manifest.get("yilan_app_info") or {}
     yl_desc_map = manifest.get("yilan_app_desc") or {}
     st_rev_map = manifest.get("st_reviews") or {}
     yl_mat_files = manifest.get("yilan_materials") or {}
@@ -1650,13 +1674,13 @@ def cmd_build(args) -> int:
         if prod["in_report"]:
             icon_stem = out_dir / "research/media/icons" / f"icon_{eid}"
             local_icon, local_mime = _find_existing_local_image(icon_stem)
-            if not local_icon and not args.skip_media_download:
+            if not local_icon and not skip_media_download:
                 icon_url = (rank_hit or {}).get("icon_url") or info_data.get("icon_url") or info_data.get("gameIcon")
                 if icon_url:
                     local_icon, local_mime, err = _download_image(icon_url, icon_stem)
                     if err:
                         prod["media_download_errors"].append({
-                            "kind": "icon", "error": strip_url_query(err) if "?" in err else err,
+                            "kind": "icon", "error": _sanitize_error_urls(err),
                         })
             if local_icon and local_mime:
                 prod["icon_file"] = safe_rel_path(local_icon, out_dir)
@@ -1668,11 +1692,11 @@ def cmd_build(args) -> int:
         for idx in range(1, max_shots + 1):
             shot_stem = out_dir / "research/media/screenshots" / f"{eid}_{idx:02d}"
             s_path, _ = _find_existing_local_image(shot_stem)
-            if not s_path and not args.skip_media_download and idx <= len(screenshot_urls):
+            if not s_path and not skip_media_download and idx <= len(screenshot_urls):
                 s_path, _, err = _download_image(screenshot_urls[idx - 1], shot_stem)
                 if err:
                     prod["media_download_errors"].append({
-                        "kind": "screenshot", "index": idx, "error": strip_url_query(err) if "?" in err else err,
+                        "kind": "screenshot", "index": idx, "error": _sanitize_error_urls(err),
                     })
             if s_path:
                 rel_s = safe_rel_path(s_path, out_dir)
@@ -1741,23 +1765,24 @@ def cmd_build(args) -> int:
             },
         })
 
+    return {
+        "tagging_products": tagging_products,
+        "meta_sources": meta_sources,
+        "launch_date_reconciliation_audit": launch_date_reconciliation_audit,
+        "fake_zero_count": fake_zero_count,
+        "matched_meta_count": matched_meta_count,
+    }
+
+
+def _build_derived_calculations(records, entity_monthly_avail, roster_by_uid, enabled_sgs, win_months,
+                                prior_months, recent_months) -> list[dict]:
     # 7. Build deterministic derived calculations matching market_calculations.py sorting
     keys_sorted = sorted({series_key(r) for r in records})
     key_to_total_idx = {k: idx for idx, k in enumerate(keys_sorted)}
     month_to_pos = {m: idx for idx, m in enumerate(win_months)}
-
-    def cell_ptr(k, ym):
-        return f"/cells/{key_to_total_idx[k] * len(win_months) + month_to_pos[ym]}"
-
-    calculations: list[dict] = []
-    derived_idx_by_id: dict[str, int] = {}
-    next_derived = 0
-
-    def add_calc(spec: dict, produced_count: int = 1):
-        nonlocal next_derived
-        calculations.append(spec)
-        derived_idx_by_id[spec["id"]] = next_derived
-        next_derived += produced_count
+    ledger = _DerivedLedger()
+    calculations = ledger.calculations
+    derived_idx_by_id = ledger.derived_idx_by_id
 
     all_entities = sorted({(k[0], k[1]) for k in keys_sorted})
     for etype, eid in all_entities:
@@ -1765,22 +1790,22 @@ def cmd_build(args) -> int:
             k = (etype, eid, "global", "unified", metric)
             avail = entity_monthly_avail.get((etype, eid, metric), set())
             if all(m in avail for m in prior_months):
-                add_calc({
+                ledger.add({
                     "id": ident(f"{eid}_{metric[:3]}_p3m"),
                     "operation": "sum",
-                    "inputs": [{"json_pointer": cell_ptr(k, m), "match": {"entity_id": eid, "metric": metric, "month": m}}
+                    "inputs": [{"json_pointer": _cell_ptr(key_to_total_idx, month_to_pos, win_months, k, m), "match": {"entity_id": eid, "metric": metric, "month": m}}
                                for m in prior_months],
                 })
             if all(m in avail for m in recent_months):
-                add_calc({
+                ledger.add({
                     "id": ident(f"{eid}_{metric[:3]}_r3m"),
                     "operation": "sum",
-                    "inputs": [{"json_pointer": cell_ptr(k, m), "match": {"entity_id": eid, "metric": metric, "month": m}}
+                    "inputs": [{"json_pointer": _cell_ptr(key_to_total_idx, month_to_pos, win_months, k, m), "match": {"entity_id": eid, "metric": metric, "month": m}}
                                for m in recent_months],
                 })
             p_id, r_id = f"{eid}_{metric[:3]}_p3m", f"{eid}_{metric[:3]}_r3m"
             if p_id in derived_idx_by_id and r_id in derived_idx_by_id:
-                add_calc({
+                ledger.add({
                     "id": ident(f"{eid}_{metric[:3]}_qoq3m"),
                     "operation": "percent_change",
                     "inputs": [
@@ -1793,7 +1818,7 @@ def cmd_build(args) -> int:
         dl_k = (etype, eid, "global", "unified", "downloads")
         if (all(m in entity_monthly_avail.get((etype, eid, "revenue"), set()) for m in win_months)
                 and all(m in entity_monthly_avail.get((etype, eid, "downloads"), set()) for m in win_months)):
-            add_calc({
+            ledger.add({
                 "id": ident(f"{eid}_rpd6m"),
                 "operation": "ratio",
                 "inputs": [
@@ -1818,7 +1843,7 @@ def cmd_build(args) -> int:
                  "match": {"entity_id": peid, "metric": "revenue"}}
                 for peid in auto_cr10_eids
             ] + [{"json_pointer": f"/totals/{key_to_total_idx[cat_rev_k]}", "match": {"entity_id": sg_id, "metric": "revenue"}}]
-            add_calc({"id": ident(f"{sg_id}_cr10_rev"), "operation": "concentration", "inputs": cr_inputs})
+            ledger.add({"id": ident(f"{sg_id}_cr10_rev"), "operation": "concentration", "inputs": cr_inputs})
 
         # 3m revenue & downloads contribution (produces exact contribution_delta per paired product)
         for metric in ("revenue", "downloads"):
@@ -1841,11 +1866,21 @@ def cmd_build(args) -> int:
                 pc, pb = f"{peid}_{metric[:3]}_r3m", f"{peid}_{metric[:3]}_p3m"
                 contrib_inputs.append({"role": "entity_current", "json_pointer": f"/derived/{derived_idx_by_id[pc]}", "match": {"id": pc}})
                 contrib_inputs.append({"role": "entity_baseline", "json_pointer": f"/derived/{derived_idx_by_id[pb]}", "match": {"id": pb}})
-            add_calc(
+            ledger.add(
                 {"id": ident(f"{sg_id}_contrib_{metric[:3]}3m"), "operation": "contribution", "inputs": contrib_inputs},
                 produced_count=2 + 2 * len(paired_eids),
             )
 
+    return calculations
+
+
+def _write_stage1_chart_specs(out_dir, manifest, subgenres_cfg, run_state, preset, window, win_months,
+                              geo_label, st_sources, meta_sources, records, calculations, roster_by_uid,
+                              excluded_audit, cross_column_dedup_log, new_release_audit,
+                              launch_date_reconciliation_audit, daily_min_date, daily_query_start,
+                              subgenre_breakdown_audit, metric_duplicate_audit, frozen_roster_revenue,
+                              market_cr10_denominator, matched_meta_count, fake_zero_count,
+                              tagging_products, enabled_sgs, entity_monthly_avail) -> list[str]:
     # 8. Write stage 1 outputs & chart specs (referencing ../data/market_result.json)
     market_input = {
         "window": window,
@@ -1868,6 +1903,7 @@ def cmd_build(args) -> int:
         "daily_min_date": daily_min_date,
         "daily_query_start": daily_query_start,
         "subgenre_breakdown_audit": subgenre_breakdown_audit,
+        "metric_duplicate_audit": metric_duplicate_audit,
         "frozen_roster_6m_revenue_usd": frozen_roster_revenue,
         "market_cr10_denominator_usd": market_cr10_denominator,
         "stats": {
@@ -1899,7 +1935,7 @@ def cmd_build(args) -> int:
 
     # Chart specs
     labels_map = {
-        p["entity_id"]: clean_item_name(p["app_name"], 28)
+        p["entity_id"]: common.clean_item_name(p["app_name"], 28)
         for p in roster_by_uid.values()
         if p["in_report"]
     }
@@ -1911,35 +1947,8 @@ def cmd_build(args) -> int:
     charts_dir = out_dir / "research/charts"
     chart_specs_written = []
 
-    def _has_full_months(etype: str, eid: str, *metrics: str) -> bool:
-        return bool(win_months) and all(
-            m in entity_monthly_avail.get((etype, eid, metric), set())
-            for metric in metrics
-            for m in win_months
-        )
-
-    def _emit_or_purge_dual_axis(eid: str, chart_id: str, title: str) -> None:
-        if _has_full_months("category", eid, "revenue", "downloads"):
-            spec = {
-                "chart": {
-                    "id": chart_id,
-                    "title": title,
-                    "kind": "market_dual_axis",
-                    "selectors": [
-                        {"entity_type": "category", "entity_id": eid, "country": "global", "platform": "unified", "metric": "revenue"},
-                        {"entity_type": "category", "entity_id": eid, "country": "global", "platform": "unified", "metric": "downloads"},
-                    ],
-                },
-                "data": "../data/market_result.json",
-                "labels": labels_map,
-            }
-            spec_path = charts_dir / f"{chart_id}_spec.json"
-            write(spec_path, spec)
-            chart_specs_written.append(safe_rel_path(spec_path, out_dir))
-        else:
-            _purge_chart_artifacts(charts_dir, chart_id)
-
     _emit_or_purge_dual_axis(
+        out_dir, charts_dir, entity_monthly_avail, win_months, labels_map, chart_specs_written,
         "macro_casual",
         "macro_dual_axis",
         f"全球 Casual 休闲大盘月度收入与下载趋势（{win_months[0]}–{win_months[-1]}）",
@@ -1958,6 +1967,7 @@ def cmd_build(args) -> int:
             continue
         sg_name = subgenres_cfg["subgenres"][sg_id]["display_name"]
         _emit_or_purge_dual_axis(
+            out_dir, charts_dir, entity_monthly_avail, win_months, labels_map, chart_specs_written,
             sg_id,
             dual_chart_id,
             f"{sg_name}品类月度净收入与下载趋势（{win_months[0]}–{win_months[-1]}）",
@@ -1966,7 +1976,7 @@ def cmd_build(args) -> int:
         top_eids = [
             p["entity_id"] for p in roster_by_uid.values()
             if p["primary_subgenre"] == sg_id and p["include_in_auto_cr10"] and p["in_report"]
-            and _has_full_months("product", p["entity_id"], "revenue")
+            and _has_full_months(entity_monthly_avail, win_months, "product", p["entity_id"], "revenue")
         ]
         if top_eids:
             rank_spec = {
@@ -1990,515 +2000,72 @@ def cmd_build(args) -> int:
         else:
             _purge_chart_artifacts(charts_dir, rank_chart_id)
 
+    return chart_specs_written
+
+
+def cmd_build(args) -> int:
+    workspace_cfg, subgenres_cfg, _ = load_configs()
+    out_dir = validate_out_dir(Path(args.out_dir), workspace_cfg)
+    run_state = read(out_dir / "research/run_state.json")
+    preset = args.preset or run_state["preset"]
+    if preset not in subgenres_cfg["presets"]:
+        raise ValueError(f"unknown preset: {preset}")
+    preset_cfg = subgenres_cfg["presets"][preset]
+    manifest = read(Path(args.manifest).resolve())
+    retrieved_at = manifest.get("retrieved_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    geo_label = subgenres_cfg["global_st_defaults"]["geo_scope_public_label"]
+    window = run_state["window"]
+    win_months = run_state["months"]
+    prior_months = months(run_state["prior_3m"]["start"], run_state["prior_3m"]["end"])
+    recent_months = months(run_state["recent_3m"]["start"], run_state["recent_3m"]["end"])
+    cutoff_date = run_state["new_release_cutoff_date"]
+    new_release_end = run_state["new_release_window"]["end"] if "new_release_window" in run_state else window["end"]
+    prov_map = workspace_cfg["sanitization_policy"]["provider_display_map"]
+
+    market = _build_market_series(out_dir, manifest, subgenres_cfg, preset_cfg, window, win_months, retrieved_at, geo_label)
+    roster = _build_roster_and_new_releases(
+        out_dir, manifest, subgenres_cfg, preset_cfg, run_state, window, win_months, prior_months,
+        recent_months, cutoff_date, new_release_end, retrieved_at, geo_label, market["st_sources"],
+        market["records"], market["entity_monthly_avail"], market["sub_monthly_cache"], market["ref_subgenres"],
+        union_audit_arg=args.union_audit, on_duplicate_metric=getattr(args, "on_duplicate_metric", "fail"),
+    )
+    enrichment = _enrich_metadata_and_media(
+        out_dir, manifest, workspace_cfg, roster["roster_by_uid"], roster["first_positive"],
+        roster["union_launch_dates"], roster["sub_app_tag_overrides"], roster["yl_rank_index_by_key"],
+        roster["yl_rank_index_by_name"], cutoff_date, retrieved_at, market["st_sources"], prov_map,
+        skip_media_download=bool(args.skip_media_download),
+    )
+    calculations = _build_derived_calculations(
+        market["records"], market["entity_monthly_avail"], roster["roster_by_uid"], roster["enabled_sgs"],
+        win_months, prior_months, recent_months,
+    )
+    chart_specs_written = _write_stage1_chart_specs(
+        out_dir, manifest, subgenres_cfg, run_state, preset, window, win_months, geo_label,
+        market["st_sources"], enrichment["meta_sources"], market["records"], calculations,
+        roster["roster_by_uid"], roster["excluded_audit"], roster["cross_column_dedup_log"],
+        roster["new_release_audit"], enrichment["launch_date_reconciliation_audit"],
+        roster["daily_min_date"], roster["daily_query_start"], market["subgenre_breakdown_audit"],
+        roster["metric_duplicate_audit"], roster["frozen_roster_revenue"], roster["market_cr10_denominator"],
+        enrichment["matched_meta_count"], enrichment["fake_zero_count"], enrichment["tagging_products"],
+        roster["enabled_sgs"], market["entity_monthly_avail"],
+    )
     run_state["current_stage"] = "stage1_done"
     run_state["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     write(out_dir / "research/run_state.json", run_state)
-
     print(json.dumps({
         "status": "built",
         "preset": preset,
-        "products": len(roster_by_uid),
-        "market_records": len(records),
+        "products": len(roster["roster_by_uid"]),
+        "market_records": len(market["records"]),
         "derived_specs": len(calculations),
         "chart_specs": chart_specs_written,
-        "excluded_audit_count": len(excluded_audit),
-        "yilan_fake_zero_detected": fake_zero_count,
+        "excluded_audit_count": len(roster["excluded_audit"]),
+        "yilan_fake_zero_detected": enrichment["fake_zero_count"],
         "lifetime_download_batches": _lifetime_download_batches(
-            {uid: roster_by_uid[uid] for uid in report_uids}, window["end"],
+            {uid: roster["roster_by_uid"][uid] for uid in roster["report_uids"]}, window["end"],
         ),
     }, ensure_ascii=False))
     return 0
-
-
-AGENT_LEVEL_CHECKS_PENDING = (
-    "mcp_st_readonly_probe", "mcp_metadata_readonly_probe", "remote_subagent_vision_probe_if_new_host",
-)
-
-_DELIVERY_SCREENSHOTS = (
-    "research/screenshots/01_overview_1440.png",
-    "research/screenshots/02_market_svg.png",
-    "research/screenshots/03_matrix_opps.png",
-    "research/screenshots/04_subgenre_cards.png",
-    "research/screenshots/05_new_apps.png",
-    "research/screenshots/06_films_appendix.png",
-    "research/screenshots/07_narrow_or_print.png",
-)
-
-_CHECKPOINT_SPECS = {
-    "stage1_done": (("research/data/market_result.json", "research/data/product_roster.json", "research/data/tagging_input_bundle.json"), "stage2_draft_ready", ["references/stage2-tagging.md"], {"vocab_signed_off": False}, "python -B scripts/tag_qc.py validate-vocab --vocab {out_dir}/research/data/tag_vocab_draft.json --preset {preset} --roster {out_dir}/research/data/product_roster.json --pass1 {out_dir}/research/data/pass1_free_tags.json"),
-    "stage2_draft_ready": (
-        (
-            "research/data/tag_vocab_draft.json",
-            "research/data/tag_vocab_draft.md",
-            "research/data/handoff_questions.md",
-            "tag_vocab_signoff.html",
-        ),
-        "stage2_verified",
-        ["references/stage2-tagging.md"],
-        {"vocab_signed_off": False},
-        "等待人工文字批复词表签字后落盘 tag_vocab.json，再完成 Pass 2 并跑 tag_qc.py validate-tags",
-    ),
-    "stage2_verified": (("research/data/tag_vocab.json", "research/data/tags_final.json", "research/data/qc_report.json", "research/data/tagged_corpus.json"), "stage3_done", ["references/stage3-synthesis-films.md"], {"vocab_signed_off": True, "blind_qc_passed": True}, "按 references/stage3-synthesis-films.md 生成 supply_matrix.json、opportunities.json 与 film_refs.json"),
-    "stage3_done": (
-        (
-            "research/data/supply_matrix.json",
-            "research/data/opportunities.json",
-        ),
-        "stage4_built",
-        ["references/stage4-html-delivery.md"],
-        {},
-        "python -B scripts/compile_report.py build --out-dir {out_dir} --preset {preset}",
-    ),
-    "stage4_built": (("research/delivery-input.json", "research/delivery.json"), "delivered", ["references/stage4-html-delivery.md"], {}, "完成无头浏览器目检并更新 research/delivery.json 后再运行 checkpoint --stage delivered"),
-    "delivered": (("research/delivery-input.json", "research/delivery.json"), None, [], {}, "已完成交付收口（无需继续跃迁）"),
-}
-
-
-def _parse_gate_summary(raw_arg: str | None) -> dict:
-    """Parse --gate-summary from inline JSON text or a JSON file path."""
-    if raw_arg is None:
-        return {}
-    if not raw_arg.strip():
-        raise ValueError("--gate-summary cannot be empty")
-    try:
-        parsed = json.loads(raw_arg)
-    except ValueError:
-        path = Path(raw_arg)
-        if not path.is_file():
-            raise ValueError(f"--gate-summary must be valid JSON or an existing file: {raw_arg}")
-        parsed = read(path)
-    if not isinstance(parsed, dict):
-        raise ValueError("--gate-summary must resolve to a JSON object")
-    return parsed
-
-
-STRICT_GAP_STAGES = frozenset({"stage2_verified", "stage3_done", "stage4_built", "delivered"})
-
-
-def _extract_open_l1_l2_gaps(out_dir: Path, *, strict=True) -> dict[str, list[str]]:
-    """Extract unclosed L1/L2 gap IDs using compile_report.py semantics."""
-    path, result = out_dir / "research/data/gap_register.json", {"L1": [], "L2": []}
-    if not path.is_file():
-        return result
-    gaps = common.load_gap_register(path, strict=strict)
-    for level in result:
-        result[level] = [gap["gap_id"] for gap in common.open_gaps(gaps, level)]
-    return result
-
-
-def _check_artifact(path: Path, rel: str):
-    if not path.is_file() or path.stat().st_size == 0:
-        raise ValueError(f"missing or empty required artifact: {rel}")
-    if path.suffix == ".json":
-        obj = read(path)
-        if not isinstance(obj, (dict, list)):
-            raise ValueError(f"artifact must be a JSON object or array: {rel}")
-        return obj
-    if path.suffix == ".md":
-        if not path.read_text(encoding="utf-8-sig").strip():
-            raise ValueError(f"markdown artifact is blank: {rel}")
-        return None
-    with path.open("rb") as fh:
-        if not fh.read(1):
-            raise ValueError(f"artifact is unreadable: {rel}")
-    return None
-
-
-_SIGNOFF_HASH_INPUTS = {
-    "draft_vocab_sha256": "research/data/tag_vocab_draft.json",
-    "roster_sha256": "research/data/product_roster.json",
-    "pass1_sha256": "research/data/pass1_free_tags.json",
-}
-
-
-class _SignoffMetaParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.hashes: dict[str, list[str | None]] = {}
-
-    def handle_starttag(self, tag, attrs):
-        if tag != "meta":
-            return
-        attributes = dict(attrs)
-        name = attributes.get("name")
-        if name in _SIGNOFF_HASH_INPUTS:
-            self.hashes.setdefault(name, []).append(attributes.get("content"))
-
-
-def _validate_draft_signoff(out_dir: Path, draft: dict | list) -> None:
-    questions_path = out_dir / "research/data/handoff_questions.md"
-    questions = questions_path.read_text(encoding="utf-8-sig")
-    heading = re.search(
-        r"^ {0,3}##[ \t]+待人工拍板事项(?:[ \t]+#+)?[ \t]*$",
-        questions,
-        re.MULTILINE,
-    )
-    section_body = ""
-    if heading:
-        section_body = re.split(
-            r"^ {0,3}#{1,2}(?:[ \t]|$)",
-            questions[heading.end():],
-            maxsplit=1,
-            flags=re.MULTILINE,
-        )[0]
-    if not re.search(r"^[ \t]*(?![ \t]|#+(?:[ \t]|$))\S", section_body, re.MULTILINE):
-        raise ValueError(
-            "handoff_questions.md requires a nonempty ## 待人工拍板事项 section"
-        )
-
-    receipt = draft.get("script_gate_receipt") if isinstance(draft, dict) else None
-    if not isinstance(receipt, dict) or not receipt:
-        raise ValueError("tag_vocab_draft.json requires a nonempty script_gate_receipt object")
-
-    signoff_page = out_dir / "tag_vocab_signoff.html"
-    meta = _SignoffMetaParser()
-    meta.feed(signoff_page.read_text(encoding="utf-8-sig"))
-    meta.close()
-    for name, relative_path in _SIGNOFF_HASH_INPUTS.items():
-        expected_hash = digest((out_dir / relative_path).read_bytes())
-        if meta.hashes.get(name) != [expected_hash]:
-            raise ValueError(f"tag_vocab_signoff.html {name} does not match {relative_path}")
-
-
-def _validate_stage_artifacts(
-    out_dir: Path, stage: str, run_state: dict, presets: dict,
-) -> tuple[dict, dict | None]:
-    """Validate required stage artifacts before writing any checkpoint output."""
-    required_paths = _CHECKPOINT_SPECS[stage][0]
-    if stage == "stage3_done":
-        if "enable_film_refs" in run_state:
-            enable_film_refs = run_state["enable_film_refs"]
-        else:
-            enable_film_refs = presets[run_state["preset"]].get("enable_film_refs", False)
-        if enable_film_refs:
-            required_paths += ("research/data/film_refs.json",)
-
-    loaded_map = {rel: _check_artifact(out_dir / rel, rel) for rel in required_paths}
-    if stage == "stage1_done":
-        roster_obj = loaded_map.get("research/data/product_roster.json")
-        market_obj = loaded_map.get("research/data/market_result.json")
-        if (isinstance(roster_obj, dict) and isinstance(roster_obj.get("products"), list)
-                and roster_obj["products"]):
-            report_products = {p["unified_app_id"]: p for p in roster_obj["products"]
-                               if isinstance(p, dict) and p.get("in_report")}
-            end_date = (roster_obj.get("window") or {}).get("end")
-            if report_products:
-                if not end_date:
-                    raise ValueError("stage1_done: product_roster.json 缺少有效的 window.end")
-                batches = _lifetime_download_batches(report_products, end_date)
-                if not (isinstance(market_obj, dict) and isinstance(market_obj.get("lifetime_totals"), list)):
-                    raise ValueError(
-                        "stage1_done 要求先运行 add-lifetime-downloads 写入 market_result.json 的 lifetime_totals"
-                    )
-                if batches:
-                    missing_raw = []
-                    for batch in batches:
-                        path = out_dir / batch["raw_file"]
-                        if not path.is_file() or path.stat().st_size <= 0:
-                            missing_raw.append(batch["raw_file"])
-                    if missing_raw:
-                        raise ValueError(f"stage1_done 缺少累计下载批次原始回件: {', '.join(missing_raw)}")
-                    market_sources = market_obj.get("sources")
-                    if not isinstance(market_sources, dict):
-                        raise ValueError(
-                            "stage1_done: market_result.json 缺少累计下载批次来源记录，请重跑 add-lifetime-downloads"
-                        )
-                    missing_sids = [Path(batch["raw_file"]).stem for batch in batches
-                                    if Path(batch["raw_file"]).stem not in market_sources]
-                    if missing_sids:
-                        raise ValueError(
-                            f"stage1_done: market_result.json 缺少累计下载批次来源记录 {missing_sids}，"
-                            "请重跑 add-lifetime-downloads"
-                        )
-    if stage == "stage2_draft_ready":
-        _validate_draft_signoff(out_dir, loaded_map["research/data/tag_vocab_draft.json"])
-
-    delivery_obj = loaded_map.get("research/delivery.json", {})
-    if "research/delivery.json" in loaded_map and not isinstance(delivery_obj, dict):
-        raise ValueError("research/delivery.json must be a JSON object")
-    corpus_obj = loaded_map.get("research/data/tagged_corpus.json")
-    if "research/data/tagged_corpus.json" in loaded_map and not isinstance(corpus_obj, dict):
-        raise ValueError("research/data/tagged_corpus.json must be a JSON object")
-    if stage == "stage2_verified":
-        qc = (corpus_obj or {}).get("qc_summary")
-        if not corpus_obj or corpus_obj.get("status") != "verified" or not isinstance(qc, dict) or qc.get("passed") is not True:
-            raise ValueError("tagged_corpus.json must have status='verified' and qc_summary.passed=true")
-    if stage in {"stage4_built", "delivered"}:
-        b64 = [p for p in out_dir.iterdir() if p.is_file() and p.name.endswith(".base64.html")]
-        zips = [p for p in out_dir.iterdir() if p.is_file() and p.name.endswith("_bundle.zip")]
-        if not b64 or not zips:
-            raise ValueError("missing root deliverable (*.base64.html and *_bundle.zip required)")
-        for path in (*b64, *zips):
-            _check_artifact(path, path.name)
-    if corpus_obj is None and (out_dir / "research/data/tagged_corpus.json").is_file():
-        try:
-            loaded = read(out_dir / "research/data/tagged_corpus.json")
-            corpus_obj = loaded if isinstance(loaded, dict) else None
-        except (OSError, ValueError):
-            corpus_obj = None
-    return delivery_obj, corpus_obj
-
-
-def _scan_manifest_paths(out_dir: Path) -> list[tuple[Path, str, str]]:
-    """Collect research/ files (excluding manifest itself, *.tmp, __pycache__) and root deliverables."""
-    items, research_dir = [], out_dir / "research"
-    if research_dir.is_dir():
-        for path in research_dir.rglob("*"):
-            if not path.is_file():
-                continue
-            rel = path.relative_to(out_dir).as_posix()
-            segs = rel.split("/")
-            if rel == "research/data/packet_manifest.json" or "__pycache__" in segs or any(s.endswith(".tmp") for s in segs):
-                continue
-            cat = "state" if rel in {"research/run_state.json", "research/handoff_resume.md", "research/brief.md"} else (
-                segs[1] if len(segs) >= 3 and segs[1] in {"raw", "data", "charts", "media", "screenshots"} else "data"
-            )
-            items.append((path, rel, cat))
-    items.extend((p, p.name, "deliverable") for p in out_dir.iterdir() if p.is_file() and p.name.endswith((".html", "_bundle.zip")))
-    items.sort(key=lambda item: item[1])
-    return items
-
-
-def _render_handoff_resume(out_dir: Path, state: dict, file_count: int, corpus_obj: dict | None) -> str:
-    """Render concise <=40-line GFM resume card without button syntax."""
-    one = lambda v: " ".join(str(v or "").splitlines()).strip()
-    stage, win, nr = state["current_stage"], state.get("window") or {}, state.get("new_release_window") or {}
-    gaps = state.get("open_l1_l2_gaps") or {"L1": [], "L2": []}
-    qc = (corpus_obj or {}).get("qc_summary") if isinstance(corpus_obj, dict) else None
-    qc_note = f"passed={qc.get('passed')}, 主题材={qc.get('theme_primary_agreement')}, 呈现={qc.get('presentation_agreement')}, Jaccard={qc.get('mean_tag_set_overlap')}" if isinstance(qc, dict) else "未运行或无摘要"
-    blockers = [f"{k}={','.join(gaps[k])}" for k in ("L1", "L2") if gaps.get(k)]
-    if stage == "stage2_draft_ready":
-        blockers.append("待人工文字批复受控词表签字（唯一中间节点）")
-    if stage == "delivered" and not state.get("visual_qa_passed"):
-        blockers.append("browser_render_verified=false（未完成浏览器视觉目检）")
-    next_cmd = _CHECKPOINT_SPECS[stage][4].format(out_dir=one(out_dir), preset=one(state.get("preset") or "pilot"))
-    refs = ", ".join(state.get("next_mandatory_references") or []) or "无"
-    lines = [
-        "# 续跑状态卡（只读）", "",
-        f"## 1. 报告位置与当前阶段\n- 报告目录：`{one(out_dir)}`\n- 预设与阶段：`{one(state.get('preset'))}` / `{one(stage)}` | 最近校验（UTC）：`{one(state.get('last_verified_at'))}`", "",
-        f"## 2. 已锁定窗口与门禁状态\n- 市场窗口：`{one(win.get('start'))}` ~ `{one(win.get('end'))}`（共 {len(state.get('months') or [])} 个月） | 新品滚动窗：`{one(nr.get('start'))}` ~ `{one(nr.get('end'))}`\n- 门禁：`vocab_signed_off={state.get('vocab_signed_off')}`，`blind_qc_passed={state.get('blind_qc_passed')}`，`visual_qa_passed={state.get('visual_qa_passed')}`\n- 盲测一致率摘要：{qc_note}", "",
-        f"## 3. 产物清单指针\n- 产物清单：`research/data/packet_manifest.json`（预计追踪 {file_count} 项文件，完整路径与 SHA-256 见清单）", "",
-        f"## 4. 下一阶段与建议命令\n- 下一阶段：`{state.get('next_stage')}` | 必读参考：`{refs}`\n- 建议首条命令：`{next_cmd}`", "",
-        f"## 5. 禁重跑步骤与当前阻塞项\n- 已完成步骤（禁重跑）：`{', '.join(state.get('completed_steps') or [])}`\n- 当前阻塞项：{'；'.join(blockers) if blockers else '无'}",
-    ]
-    return "\n".join("\n".join(lines).splitlines()[:40]) + "\n"
-
-
-def cmd_checkpoint(args) -> int:
-    """Validate stage outputs and write run_state.json, handoff_resume.md, and packet_manifest.json in order."""
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if not str(args.out_dir or "").strip():
-        raise ValueError("--out-dir cannot be empty")
-    workspace_cfg, subgenres_cfg, _ = load_configs()
-    out_dir = validate_out_dir(Path(args.out_dir), workspace_cfg)
-    state_path = out_dir / "research/run_state.json"
-    if not state_path.is_file():
-        raise ValueError(f"missing run_state.json (run init-run first): {state_path}")
-    run_state = read(state_path)
-    if not isinstance(run_state, dict):
-        raise ValueError("research/run_state.json must be a JSON object")
-
-    stage, gate_results = args.stage, _parse_gate_summary(args.gate_summary)
-    delivery_obj, corpus_obj = _validate_stage_artifacts(
-        out_dir, stage, run_state, subgenres_cfg["presets"],
-    )
-    open_gaps = _extract_open_l1_l2_gaps(out_dir, strict=stage in STRICT_GAP_STAGES)
-    _, next_stage, refs, flags, _ = _CHECKPOINT_SPECS[stage]
-    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    completed = list(dict.fromkeys(s for s in (run_state.get("completed_steps") or []) if isinstance(s, str) and s))
-    if stage not in completed:
-        completed.append(stage)
-    new_state = {**run_state, "current_stage": stage, "completed_steps": completed, "next_stage": next_stage,
-                 "next_mandatory_references": list(refs), "open_l1_l2_gaps": open_gaps,
-                 "last_verified_at": now_utc, "updated_at": now_utc, **flags}
-    if stage == "delivered":
-        visual_qa_passed = bool(delivery_obj.get("browser_render_verified", False))
-        if visual_qa_passed:
-            invalid_shots = []
-            for rel in _DELIVERY_SCREENSHOTS:
-                shot = out_dir / rel
-                if not shot.is_file() or shot.stat().st_size == 0:
-                    invalid_shots.append(rel)
-            if invalid_shots:
-                raise ValueError(f"delivered: missing or empty screenshots: {', '.join(invalid_shots)}")
-            if "external_screenshot_checks" in new_state:
-                new_state["external_screenshot_checks"] = list(_DELIVERY_SCREENSHOTS)
-        new_state["visual_qa_passed"] = visual_qa_passed
-
-    # 1 -> 2 -> 3 write order so packet_manifest.json hashes the final state and resume card.
-    write(state_path, new_state)
-    predicted = len({rel for _, rel, _ in _scan_manifest_paths(out_dir)} | {"research/run_state.json", "research/handoff_resume.md"})
-    resume_text = _render_handoff_resume(out_dir, new_state, predicted, corpus_obj)
-    resume_path = out_dir / "research/handoff_resume.md"
-    resume_tmp = resume_path.with_name(resume_path.name + ".tmp")
-    resume_tmp.write_text(resume_text, encoding="utf-8")
-    resume_tmp.replace(resume_path)
-
-    files = [{"rel_path": rel, "bytes": p.stat().st_size, "sha256": digest(p.read_bytes()), "category": cat} for p, rel, cat in _scan_manifest_paths(out_dir)]
-    manifest_path = out_dir / "research/data/packet_manifest.json"
-    write(manifest_path, {"schema_version": "1.0.0", "generated_at": now_utc, "stage": stage, "preset": new_state.get("preset"), "file_count": len(files), "files": files, "gate_results": gate_results})
-    print(json.dumps({"status": "checkpointed", "stage": stage, "run_state": str(state_path), "packet_manifest": str(manifest_path),
-                      "handoff_resume": str(resume_path), "file_count": len(files), "resume_lines": len(resume_text.splitlines()), "open_l1_l2_gaps": open_gaps}, ensure_ascii=False))
-    return 0
-
-
-def _read_skill_versions(errors: list[str]) -> tuple[str | None, str | None]:
-    """Parse SKILL.md version and optional .skill-version."""
-    skill_ver = platform_ver = None
-    try:
-        m = re.search(r"当前版本：\s*(v?\d+(?:\.\d+){1,3})", (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8-sig", errors="replace"))
-        skill_ver = m.group(1) if m else None
-        if not skill_ver:
-            errors.append("SKILL.md missing '当前版本：'")
-    except OSError as exc:
-        errors.append(f"failed to read SKILL.md: {exc}")
-    sv_path = SKILL_ROOT / ".skill-version"
-    if sv_path.is_file():
-        try:
-            lines = sv_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-            platform_ver = (lines[0].strip() or None) if lines else None
-        except OSError as exc:
-            errors.append(f"failed to read .skill-version: {exc}")
-    return skill_ver, platform_ver
-
-
-def _audit_package(errors: list[str], warnings: list[str]) -> tuple[dict, dict]:
-    """Audit skill source files, configs, bytecode presence and entry imports."""
-    ignored, source_count, pycache_present = [], 0, False
-    for path in sorted(SKILL_ROOT.rglob("*")):
-        rel = path.relative_to(SKILL_ROOT)
-        if path.is_dir():
-            pycache_present |= path.name == "__pycache__"
-        elif path.is_file():
-            is_bc = "__pycache__" in rel.parts or path.suffix == ".pyc"
-            if is_bc or path.name == ".skill-version":
-                pycache_present |= is_bc
-                ignored.append(rel.as_posix())
-            else:
-                source_count += 1
-    if source_count != 25:
-        errors.append(f"expected 25 source files, found {source_count}")
-    if pycache_present:
-        warnings.append("__pycache__ or .pyc present in skill directory")
-    configs_valid, workspace_cfg = True, {}
-    for name in ("workspace.json", "subgenres.json", "tag_blacklist.json"):
-        try:
-            obj = read(SKILL_ROOT / "configs" / name)
-            if not isinstance(obj, (dict, list)) or not obj:
-                raise ValueError("empty or invalid JSON root")
-            if name == "workspace.json" and isinstance(obj, dict):
-                workspace_cfg = obj
-        except (OSError, ValueError) as exc:
-            configs_valid = False
-            errors.append(f"invalid config configs/{name}: {exc}")
-    entry_imports_ok, prev_bc = True, sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        importlib.invalidate_caches()
-        for mod_name in ("data_pipeline", "tag_qc", "compile_report", "research_tools"):
-            try:
-                mod = importlib.import_module(mod_name)
-                mod_file = getattr(mod, "__file__", None)
-                if not mod_file or Path(mod_file).resolve().parent != SCRIPT_DIR.resolve():
-                    raise ImportError(f"{mod_name} resolved outside {SCRIPT_DIR}")
-            except Exception as exc:
-                entry_imports_ok = False
-                errors.append(f"entry import failed ({mod_name}): {exc}")
-    finally:
-        sys.dont_write_bytecode = prev_bc
-    return {"source_file_count": source_count, "ignored_files": ignored, "pycache_present": pycache_present,
-            "configs_valid": configs_valid, "entry_imports_ok": entry_imports_ok}, workspace_cfg
-
-
-def _check_out_dir(raw_arg: str | None, workspace_cfg: dict, write_probe: bool, errors: list[str]) -> dict:
-    """Validate out_dir boundary and check writability without creating directories."""
-    source = "explicit" if raw_arg is not None else "derived_cwd"
-    res = {"target_path": raw_arg or "", "source": source, "valid_boundary": False, "writable": False, "write_probe_ran": False}
-    if raw_arg is not None and not raw_arg.strip():
-        errors.append("--out-dir cannot be empty")
-        return res
-    subdir = (workspace_cfg.get("paths") or {}).get("default_report_subdir") or "reports"
-    raw_out = Path(raw_arg) if raw_arg is not None else Path.cwd() / subdir
-    res["target_path"] = str(raw_out)
-    try:
-        resolved = validate_out_dir(raw_out, workspace_cfg)
-    except (OSError, ValueError) as exc:
-        errors.append(str(exc))
-        return res
-    res["target_path"], res["valid_boundary"] = str(resolved), True
-    probe_dir = next((p for p in (resolved, *resolved.parents) if p.exists()), None)
-    if probe_dir is None or not probe_dir.is_dir():
-        errors.append(f"no writable existing directory for: {resolved}")
-        return res
-    if not write_probe:
-        res["writable"] = os.access(probe_dir, os.W_OK | os.X_OK)
-        if not res["writable"]:
-            errors.append(f"output directory not writable: {probe_dir}")
-        return res
-    res["write_probe_ran"], probe_path = True, None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb", prefix=".doctor_probe_", suffix=".tmp", dir=probe_dir, delete=False) as fh:
-            probe_path = Path(fh.name)
-            fh.write(b"doctor_probe_ok")
-        if probe_path.read_bytes() != b"doctor_probe_ok":
-            raise OSError("write probe readback mismatch")
-        res["writable"] = True
-    except OSError as exc:
-        errors.append(f"write probe failed in {probe_dir}: {exc}")
-    finally:
-        try:
-            if probe_path is not None:
-                probe_path.unlink(missing_ok=True)
-        except OSError as exc:
-            res["writable"] = False
-            errors.append(f"write probe cleanup failed ({probe_path}): {exc}")
-    return res
-
-
-def _probe_network(warnings: list[str], url: str = "https://www.apple.com/robots.txt", timeout: float = 5.0) -> dict:
-    """Probe lightweight public HTTP reachability when --check-network is requested."""
-    started = time.monotonic()
-    try:
-        with urlopen(Request(url, method="HEAD", headers={"User-Agent": "casual-tag-market-research/1.0"}), timeout=timeout) as resp:
-            code = getattr(resp, "status", None) or resp.getcode()
-            ok = isinstance(code, int) and 200 <= code < 400
-    except HTTPError as exc:
-        code, ok = exc.code, False
-    except (URLError, OSError, ValueError):
-        code, ok = None, False
-    if not ok:
-        warnings.append(f"network reachability probe failed: status_code={code}")
-    return {"ok": ok, "status_code": code, "elapsed_sec": round(time.monotonic() - started, 3)}
-
-
-def cmd_doctor(args) -> int:
-    """Run pure local deterministic self-check for environment, package and out-dir boundary."""
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    errors, warnings = [], []
-    skill_ver, platform_ver = _read_skill_versions(errors)
-    try:
-        with zipfile.ZipFile(io.BytesIO(), "w") as zf:
-            zf.writestr("probe.txt", b"ok")
-        stdlib_zipfile_ok = True
-    except Exception as exc:
-        stdlib_zipfile_ok = False
-        errors.append(f"stdlib zipfile check failed: {exc}")
-    package_audit, workspace_cfg = _audit_package(errors, warnings)
-    out_dir_check = _check_out_dir(args.out_dir, workspace_cfg, args.write_probe, errors)
-    network_check = _probe_network(warnings) if args.check_network else None
-    payload = {
-        "status": "failed" if errors else ("warn" if warnings else "ok"),
-        "skill_root": str(SKILL_ROOT), "skill_version": skill_ver, "platform_skill_version": platform_ver,
-        "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-        "stdlib_zipfile_ok": stdlib_zipfile_ok, "pil_available": importlib.util.find_spec("PIL") is not None,
-        "package_audit": package_audit, "out_dir_check": out_dir_check,
-        "network_check": network_check,
-        "agent_level_checks_pending": list(AGENT_LEVEL_CHECKS_PENDING), "errors": errors, "warnings": warnings,
-    }
-    print(json.dumps(payload, ensure_ascii=False))
-    return 2 if errors else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2532,6 +2099,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--preset", choices=("pilot", "full"), default=None)
     p_build.add_argument("--union-audit", help="Optional offline new-release union audit JSON")
     p_build.add_argument("--skip-media-download", action="store_true", help="Skip HTTP icon/screenshot download (use existing local files)")
+    p_build.add_argument("--on-duplicate-metric", choices=("fail", "latest"), default="fail",
+                         help="Duplicate (uid, ym, metric) with different values: fail raises conflict error; latest keeps the last read value and records an audit entry in product_roster.json")
     p_build.set_defaults(func=cmd_build)
 
     p_lifetime = sub.add_parser("add-lifetime-downloads", help="Add Stage 1 lifetime download totals to market_result.json")
