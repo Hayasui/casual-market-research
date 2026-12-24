@@ -230,6 +230,40 @@ def _validate_draft_signoff(out_dir: Path, draft: dict | list) -> None:
             raise ValueError(f"tag_vocab_signoff.html {name} does not match {relative_path}")
 
 
+def _has_object_operation_rows(matrix) -> bool:
+    rows = matrix.get("theme_rows") if isinstance(matrix, dict) else None
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and row.get("naming_track") == "object_operation" for row in rows
+    )
+
+
+def _validate_full_stage3(out_dir: Path, stage: str, run_state: dict) -> None:
+    """full 阶段 stage3_done／delivered 必产 scene_tags.json 与两段式衍生卡；缺项退 2，pilot 保持旧兼容。"""
+    preset = run_state.get("preset") or "pilot"
+    if preset != "full" or stage not in ("stage3_done", "delivered"):
+        return
+    data_dir = out_dir / "research/data"
+    matrix_path = data_dir / "supply_matrix.json"
+    matrix = read(matrix_path) if matrix_path.is_file() else {}
+    if not _has_object_operation_rows(matrix):
+        return
+    scene_path = data_dir / "scene_tags.json"
+    if not scene_path.is_file() or scene_path.stat().st_size == 0:
+        raise ValueError("full 阶段 stage3_done／delivered 缺非空 research/data/scene_tags.json（退 2）")
+    scene_doc = read(scene_path)
+    if not isinstance(scene_doc, dict) or not scene_doc.get("rows"):
+        raise ValueError("full 阶段 research/data/scene_tags.json 须含非空 rows（退 2）")
+    opp_path = data_dir / "opportunities.json"
+    if opp_path.is_file():
+        opps = read(opp_path)
+        cards = opps.get("cards") if isinstance(opps, dict) else None
+        if isinstance(cards, list) and cards:
+            from report_stage3 import validate_full_derivative_sections
+            require_complete = preset == "full"
+            blacklist_cfg = read(SKILL_ROOT / "configs/tag_blacklist.json")
+            validate_full_derivative_sections(cards, blacklist_cfg, require_complete=require_complete)
+
+
 def _validate_stage_artifacts(
     out_dir: Path, stage: str, run_state: dict, presets: dict,
 ) -> tuple[dict, dict | None]:
@@ -306,6 +340,7 @@ def _validate_stage_artifacts(
             corpus_obj = loaded if isinstance(loaded, dict) else None
         except (OSError, ValueError):
             corpus_obj = None
+    _validate_full_stage3(out_dir, stage, run_state)
     return delivery_obj, corpus_obj
 
 

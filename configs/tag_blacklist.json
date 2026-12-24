@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_date": "2026-12-02",
+  "updated_date": "2026-12-23",
   "primary_domains": [
     {"id": "food_dining", "label_zh": "美食餐饮"},
     {"id": "home_renovation", "label_zh": "装修改造"},
@@ -152,7 +152,10 @@
       "label_zh": "罪案现场的搜证突围",
       "label_en": "Crime Scene Search and Escape",
       "naming_track": "object_operation",
-      "definition": "以凶案现场线索、密室监牢机关或珍宝展厅为核心对象，通过搜证推理、潜入夺宝或合成工具突围推进。"
+      "definition": "以凶案现场线索、密室监牢机关或珍宝展厅为核心对象，通过搜证推理、潜入夺宝或合成工具突围推进；不含跨章节建筑升级、城镇重建等持续经营建设循环。",
+      "exclude_examples": [
+        "含跨章节建筑升级、城镇重建或区域解锁建设循环的搜证与合成类产品：外围循环已构成持续经营建设，应归 venue_loop 的城镇建设或宅邸翻修类词条，不归本词。"
+      ]
     },
     {
       "tag_id": "paranormal_investigation",
@@ -160,7 +163,10 @@
       "label_zh": "灵异奇事的追索调查",
       "label_en": "Paranormal Investigation",
       "naming_track": "object_operation",
-      "definition": "以超自然未知坠落物、风水古墓遗物或灵异事件现场为核心对象，通过线索追索与事件调查还原真相。"
+      "definition": "以超自然未知坠落物、风水古墓遗物或灵异事件现场为核心对象，以事件搜证、线索调查与解谜推理为核心玩法还原真相；不含持续房屋翻修、装修经营或场所建设循环。",
+      "exclude_examples": [
+        "以持续房屋翻修、房间装修升级或场所经营为核心循环的灵异题材产品：属 venue_loop 的翻修或经营类词条，不因题材带灵异元素归入本词。"
+      ]
     },
     {
       "tag_id": "magic_realm",
@@ -176,7 +182,10 @@
       "label_zh": "防线与小队的怪物讨伐",
       "label_en": "Fortress Squad Battle",
       "naming_track": "object_operation",
-      "definition": "以防御孤塔工事或武装英雄小队为核心主体，通过火力升级、阵地驻防与怪物波次讨伐推进关卡。"
+      "definition": "以防御孤塔工事或武装英雄小队为核心主体，通过火力升级、阵地驻防与怪物波次讨伐推进关卡；排除持续基地经营模拟（基地建设、资源产出与设施经营循环）。",
+      "exclude_examples": [
+        "含持续基地经营模拟、基地扩建、资源产出与设施经营循环的塔防或战斗类产品：应归 venue_loop 的经营建设类词条，不归本词。"
+      ]
     },
     {
       "tag_id": "pet_habitat_care",
@@ -192,7 +201,10 @@
       "label_zh": "水族箱的收集造景",
       "label_en": "Aquarium Scaping",
       "naming_track": "object_operation",
-      "definition": "以观赏鱼群与水下装饰物为核心对象，通过鱼类归集、喂养互动与水族箱布景完成收集。"
+      "definition": "以观赏鱼群与水下装饰物为核心对象，围绕纯外观布景与收集交互展开（鱼类归集、喂养互动与水族箱布景），无功能性进度门槛或经营数值链。",
+      "exclude_examples": [
+        "含功能性进度门槛、水族设施升级经营或门票收益等经营数值链的产品：外围已是经营循环，应归 venue_loop 的相关经营类词条，不归本词。"
+      ]
     },
     {
       "tag_id": "pet_board_clear",
@@ -216,7 +228,11 @@
       "label_zh": "矿山矿脉的钻探采掘",
       "label_en": "Mining Excavation",
       "naming_track": "object_operation",
-      "definition": "以矿井岩层、矿脉矿石与推土钻探机械为核心对象，通过破碎开采、矿石冶炼与矿区推进获取资源。"
+      "definition": "以矿井岩层、矿脉矿石与推土钻探机械为核心对象，通过破碎开采、矿石冶炼与矿区推进获取资源，属无经营循环的对象操作轨；排除含工人雇佣、设施建造与科研树的采矿大亨类经营循环，此类产品引导归既有 venue_loop 商业经营类词条。",
+      "exclude_examples": [
+        "含工人雇佣、设施建造、科研树升级与产能扩张等采矿大亨经营循环的产品：按外围经营循环归既有 venue_loop 商业经营类词条，不归本词。",
+        "以矿区设施持续扩建、人员调度与研发线驱动的经营模拟产品：同样属 venue_loop 经营类词条，不在本词对象操作范围。"
+      ]
     },
     {
       "tag_id": "vehicle_traffic_dispatch",
@@ -312,6 +328,34 @@
     ],
     "warning_type": "seed_singleton_retained",
     "comment": "仅适用于 full 模式的 theme_primary 轴：当候选词严格属于 seed_theme_catalog 指定独立实物介质或专有空间基准词、在全发现池仅命中 1 款已核实存量产品、该唯一命中满足冻结名册 in_report=true 且未标记 noise_isolation 时，免除强行并入异质近邻词，转为结构化告警供签字确认；仅命中腰部存量（in_report=false）的单例仍保持阻断。"
+  },
+  "outer_loop_policy": {
+    "field_name": "outer_loop_tier",
+    "evidence_field_name": "outer_loop_evidence",
+    "tiers": [
+      "none",
+      "cosmetic_meta",
+      "functional_progression",
+      "tycoon_sim"
+    ],
+    "tier_labels_zh": {
+      "none": "无外围循环",
+      "cosmetic_meta": "纯外观装修 Meta",
+      "functional_progression": "功能性进度门槛",
+      "tycoon_sim": "真实经营模拟"
+    },
+    "tier_definitions": {
+      "none": "无外围循环，可玩内容只包含核心重复操作循环本身。",
+      "cosmetic_meta": "外围只有纯外观装修 Meta（改造、换装、装饰、收集展示），不改变资源流与局内规则，不计入经营建设。",
+      "functional_progression": "外围升级构成功能性进度门槛，需要多轨资源并决定区域、生成器、等级或体力的解锁与回流，计入经营建设。",
+      "tycoon_sim": "外围为真实经营模拟循环，含持续产出、资源管理、设施建造或人员雇佣等经营决策，计入经营建设。"
+    },
+    "venue_loop_tiers": ["functional_progression", "tycoon_sim"],
+    "object_operation_tiers": ["none", "cosmetic_meta"],
+    "track_conflict_adjudication_field": "track_conflict_adjudication",
+    "track_conflict_rule": "产品级外围循环档位所属轨道与 theme_primary.naming_track 冲突时，须填写 track_conflict_adjudication 显式裁决，否则阻断。",
+    "venue_skin_dimension_note": "venue_skin 为独立于系统机制的场所/物件包装维，不参与外围循环档位判定，也不从包装词反推轨道。",
+    "comment": "每款产品必填 outer_loop_tier（取 tiers 四档枚举）与非空 outer_loop_evidence；venue_loop 轨承接 functional_progression 与 tycoon_sim，object_operation 轨承接 none 与 cosmetic_meta。"
   },
   "tag_format": {
     "tag_id_regex": "^[a-z][a-z0-9_]{1,39}$",
@@ -410,6 +454,29 @@
       "灾后求生"
     ]
   },
+  "fusion_same_genre_rules": {
+    "match_3": {
+      "forbid_default": ["independent_match3_loop"],
+      "allow_with_independent_loop_evidence_and_adjudication": true,
+      "required_exception_fields": ["independent_loop_evidence", "explicit_adjudication"],
+      "comment": "主品类为 match_3 的产品默认不得在 fusion_secondary 挂 independent_match3_loop；只有附独立副循环实证与显式终裁标记才放行。"
+    },
+    "merge": {
+      "forbid_default": ["independent_merge_loop"],
+      "allow_with_independent_loop_evidence_and_adjudication": true,
+      "required_exception_fields": ["independent_loop_evidence", "explicit_adjudication"],
+      "comment": "主品类为 merge 的产品默认不得在 fusion_secondary 挂 independent_merge_loop；只有附独立副循环实证与显式终裁标记才放行。"
+    }
+  },
+  "exclusion_quality_policy": {
+    "normalization": "比对前去除空白、标点与大小写差异，并剔除商品名；归一化后长度达到 min_template_length 的文本按模板计数。",
+    "max_cross_tag_reuse": 1,
+    "max_cross_tag_reuse_meaning": "同一归一化模板被词表其他词条复用的次数上限（整数计数，不是比例）；超限即判模板化阻断。",
+    "max_near_template_concentration": 0.5,
+    "min_diff_chars": 6,
+    "min_template_length": 24,
+    "comment": "词表 exclude_examples 整池对同一归一化模板的跨词复用次数不得超过 max_cross_tag_reuse，语料 excluded_near_tags 与词表整池的同一模板词条占比均不得超过 max_near_template_concentration；排除说明相对既有模板增加的最小差异化长度不得低于 min_diff_chars。"
+  },
   "venue_skin_policy": {
     "field_name": "venue_skin",
     "display_label_zh": "具体包装",
@@ -418,6 +485,47 @@
     "exempt_from_blind_agreement": true,
     "min_chars": 2,
     "max_chars": 8,
+    "require_evidence": true,
+    "evidence_field_name": "venue_skin_evidence",
+    "tension_warning_type": "venue_skin_tension",
+    "object_track_tension_action": "warn_and_risk_sample",
+    "object_track_tension_hard_block": false,
+    "object_track_tension_keywords": [
+      "餐厅",
+      "餐馆",
+      "饭店",
+      "咖啡店",
+      "咖啡馆",
+      "茶楼",
+      "烘焙店",
+      "面包店",
+      "甜品店",
+      "酒店",
+      "旅馆",
+      "民宿",
+      "度假村",
+      "超市",
+      "商场",
+      "百货",
+      "便利店",
+      "商铺",
+      "店铺",
+      "门店",
+      "商店",
+      "药房",
+      "药店",
+      "花店",
+      "花坊",
+      "农场",
+      "牧场",
+      "庄园",
+      "公寓",
+      "宠物店",
+      "影楼",
+      "片场",
+      "商业街"
+    ],
+    "evidence_and_tension_comment": "venue_skin_evidence 为产品级必填定位证据，须取非买量证据类型（store_desc、store_screenshot、st_review、web_wiki_review），evidence_source_id 命中 bundle.sources，evidence_quote 非空且非占位；买量素材不得作为包装定位证据。object_track_tension_keywords 仅用于对象操作轨产品包装命中经营场所词时触发 venue_skin_tension 告警并送入风险抽样，不硬拦。",
     "forbidden_hyperbole_terms": [
       "帝国",
       "复仇",

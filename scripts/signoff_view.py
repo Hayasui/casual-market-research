@@ -51,18 +51,163 @@ def _signoff_diff(previous, entries, hits_by_id, extract_vocab_entries):
     return rows
 
 
-def _signoff_table(title, headers, rows, markdown=False):
+class _RichCell:
+    """Pre-rendered table cell: trusted HTML for the page and plain text for the Markdown summary."""
+
+    __slots__ = ("html", "text")
+
+    def __init__(self, html, text):
+        self.html = html
+        self.text = str(text)
+
+
+def _signoff_table(title, headers, rows, markdown=False, col_classes=None):
     from report_view import E
+
+    classes = tuple(col_classes or ())
+
+    def klass(index):
+        return f' class="{classes[index]}"' if index < len(classes) and classes[index] else ""
 
     if markdown:
         def line(values):
-            return "| " + " | ".join(E(value).replace("|", "&#124;").replace("\n", " / ") for value in values) + " |\n"
+            cells = [value.text if isinstance(value, _RichCell) else value for value in values]
+            return "| " + " | ".join(E(value).replace("|", "&#124;").replace("\n", " / ") for value in cells) + " |\n"
         return f"### {title}\n\n" + line(headers) + line(["---"] * len(headers)) + "".join(map(line, rows)) + "\n"
 
     def row(tag, values):
-        return "<tr>" + "".join(f"<{tag}>{E(value).replace(chr(10), '<br>')}</{tag}>" for value in values) + "</tr>"
+        cells = [value.html if isinstance(value, _RichCell) else E(value).replace(chr(10), "<br>") for value in values]
+        return "<tr>" + "".join(f"<{tag}{klass(index)}>{cell}</{tag}>" for index, cell in enumerate(cells)) + "</tr>"
     return (f'<div class="table-wrap"><table class="data-table"><caption>{title}</caption>'
             f'<thead>{row("th", headers)}</thead><tbody>{"".join(row("td", values) for values in rows)}</tbody></table></div>')
+
+
+# 签字页总览表列头与列语义类名：首列保留原始 tag_id 单元格供机检对齐（W5 可读性）。
+AXIS_TABLE_COLUMNS = (
+    ("标签 ID（tag_id）", "col-tag-id"),
+    ("一级", "col-domain"),
+    ("短词", "col-label"),
+    ("定义", "col-definition"),
+    ("命中数", "col-hits"),
+    ("全池覆盖率", "col-pool-coverage"),
+    ("轴内构成占比", "col-axis-share"),
+    ("报告名单命中", "col-report-hits"),
+    ("报告名单占比", "col-report-share"),
+    ("纳入例", "col-include-examples"),
+    ("排除例", "col-exclude-examples"),
+    ("新品词", "col-emerging"),
+)
+GENRE_LABELS_ZH = {"merge": "合成", "match_3": "三消", "hybrid_puzzle": "混变益智", "simulation": "模拟经营"}
+VISUAL_UNIT_LABELS_ZH = {
+    "board_and_scene_pair": "棋盘与主场景",
+    "gameplay_board": "仅实机棋盘",
+    "main_scene": "仅主场景",
+    "promo_or_portrait_only": "宣传图／竖图",
+}
+TRACK_LABELS_ZH = {"venue_loop": "业态空间轨", "object_operation": "对象操作轨"}
+# 两层集中度暂无数据时只输出这一行说明，不再渲染空表壳。
+EMPTY_CONCENTRATION_NOTE = "本轮无达到集中度门槛的标签"
+EXAMPLE_QUOTE_LIMIT = 96
+
+
+def _signoff_example_cell(examples, roster, kind):
+    """Readable include/exclude examples: product name plus quote excerpt inside a closed fold (never raw JSON)."""
+    from report_view import E
+
+    items = []
+    for example in examples if isinstance(examples, list) else []:
+        if not isinstance(example, dict):
+            text = " ".join(str(example).split())
+            if text:
+                items.append(("未具名产品", text, ""))
+            continue
+        uid = str(example.get("unified_app_id") or "").strip()
+        product = roster.get(uid) if isinstance(roster, dict) else None
+        name = str(product.get("app_name") or "").strip() if isinstance(product, dict) else ""
+        quote = " ".join(str(example.get("evidence_quote") or "").split())
+        if len(quote) > EXAMPLE_QUOTE_LIMIT:
+            quote = quote[:EXAMPLE_QUOTE_LIMIT].rstrip() + "…"
+        reason = " ".join(str(example.get("reason") or "").split()) if kind == "exclude" else ""
+        items.append((name or uid or "未具名产品", quote or "（无引文）", reason))
+    if not items:
+        return _RichCell('<span class="muted">—</span>', "—")
+    entries_html, plain = [], []
+    for name, quote, reason in items:
+        suffix_html = f' <span class="muted">（{E(reason)}）</span>' if reason else ""
+        entries_html.append(f"<li><strong>{E(name)}</strong>：{E(quote)}{suffix_html}</li>")
+        plain.append(f"{name}：{quote}" + (f"（{reason}）" if reason else ""))
+    html = (f'<details class="example-fold"><summary>{len(items)} 条</summary>'
+            f'<ul class="example-list">{"".join(entries_html)}</ul></details>')
+    return _RichCell(html, "；".join(plain))
+
+
+def _signoff_fold_cell(summary, lines, empty="—"):
+    """Closed fold for ID lists and supplement records; plain text stays readable in Markdown."""
+    from report_view import E
+
+    lines = [line for line in lines if line]
+    if not lines:
+        return _RichCell(f'<span class="muted">{E(empty)}</span>', empty)
+    items = "".join(f"<li>{E(line)}</li>" for line in lines)
+    html = (f'<details class="signoff-fold"><summary>{E(summary)}</summary>'
+            f'<ul class="signoff-fold-list">{items}</ul></details>')
+    return _RichCell(html, f"{summary}：{'；'.join(lines)}")
+
+
+def _signoff_cross_track_boundary(entries, hits_by_id, reviews, roster, cfg):
+    """P-07 通用跨轨词条边界摘要：按当前草稿动态汇总，不硬编码任何产品名或归词结论。
+
+    主题材词条的命中产品中，Pass 1 主题材候选同时覆盖两轨（两轨候选并存），或对象操作轨词条的
+    命中产品具体包装命中经营场所词（对象轨含场所张力），即列入边界复核并给出命中数。
+    """
+    theme_entries = sorted(
+        ((tid, item) for tid, item in entries.items()
+         if item.get("axis") == "theme_primary" and item.get("naming_track") in TRACK_LABELS_ZH),
+        key=lambda pair: (-len(hits_by_id.get(pair[0], ())), pair[0]))
+    tracks_by_key = defaultdict(set)
+    for tid, item in theme_entries:
+        for key in (str(tid), str(item.get("label_zh") or "").strip()):
+            if key:
+                tracks_by_key[key].add(item["naming_track"])
+    skin_policy = cfg.get("venue_skin_policy") or {}
+    outer_policy = cfg.get("outer_loop_policy") or {}
+    keywords = [kw for kw in (skin_policy.get("object_track_tension_keywords") or []) if isinstance(kw, str) and kw]
+    skin_field = str(skin_policy.get("field_name") or "venue_skin")
+    tier_field = str(outer_policy.get("field_name") or "outer_loop_tier")
+    object_tiers = set(outer_policy.get("object_operation_tiers") or ())
+    rows = []
+    for tid, item in theme_entries:
+        hits = set(hits_by_id.get(tid, ()))
+        track = item["naming_track"]
+        venue_candidates = object_candidates = tension_hits = 0
+        for uid in sorted(hits):
+            review = reviews.get(uid) if isinstance(reviews, dict) else None
+            review = review if isinstance(review, dict) else {}
+            row = roster.get(uid) if isinstance(roster, dict) else None
+            row = row if isinstance(row, dict) else {}
+            candidate_tracks = set()
+            for candidate in review.get("free_tags") or []:
+                if not isinstance(candidate, dict) or candidate.get("axis") != "theme_primary":
+                    continue
+                for key in (str(candidate.get("tag_id") or "").strip(), str(candidate.get("label_zh") or "").strip()):
+                    if key:
+                        candidate_tracks |= tracks_by_key.get(key, set())
+            venue_candidates += int("venue_loop" in candidate_tracks)
+            object_candidates += int("object_operation" in candidate_tracks)
+            tier = review.get(tier_field) or row.get(tier_field)
+            skin = (review.get(skin_field) or review.get(f"final_{skin_field}")
+                    or row.get(skin_field) or row.get(f"final_{skin_field}"))
+            object_track = track == "object_operation" or tier in object_tiers
+            if object_track and isinstance(skin, str) and skin.strip() and any(word in skin for word in keywords):
+                tension_hits += 1
+        signals = []
+        if venue_candidates and object_candidates:
+            signals.append(f"两轨候选并存（业态空间轨候选 {venue_candidates} 款、对象操作轨候选 {object_candidates} 款）")
+        if track == "object_operation" and tension_hits:
+            signals.append(f"对象轨含场所张力（{tension_hits} 款具体包装命中经营场所词）")
+        if signals:
+            rows.append((tid, str(item.get("label_zh") or ""), TRACK_LABELS_ZH[track], len(hits), "；".join(signals)))
+    return rows
 
 
 def _signoff_matrix(entries, domains, roster, report_uids, hits_by_id, warnings, preset, cfg=None,
@@ -278,6 +423,8 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
     axis_frozen = pres_policy.get("axis_frozen") is True
     warn_threshold = pres_policy["max_share_warning"]
     conc_policy = cfg["concentration_policy"]
+    axis_headers = tuple(label for label, _ in AXIS_TABLE_COLUMNS)
+    axis_col_classes = tuple(name for _, name in AXIS_TABLE_COLUMNS)
     for axis, label in axes.items():
         rows, denominator = [], len(hits_by_axis[axis])
         for tid, item in sorted(entries.items()):
@@ -293,11 +440,14 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
                 primary = ""
             share_ratio = len(hits) / denominator if denominator else 0.0
             share = f"{share_ratio:.1%}" if denominator else "—"
+            pool_share = f"{len(hits) / discovery_denom:.1%}" if discovery_denom else "—"
             in_report_hits = len(hits & report_uids)
             report_share = f"{in_report_hits / report_denom:.1%}" if report_denom else "—"
-            examples = [json.dumps(item.get(field, []), ensure_ascii=False) for field in ("include_examples", "exclude_examples")]
-            rows.append((tid, primary, item["label_zh"], item.get("definition", ""), len(hits), share,
-                         in_report_hits, report_share, *examples, str(item.get("emerging") is True).lower()))
+            rows.append((tid, primary, item["label_zh"], item.get("definition", ""), len(hits),
+                         pool_share, share, in_report_hits, report_share,
+                         _signoff_example_cell(item.get("include_examples"), roster, "include"),
+                         _signoff_example_cell(item.get("exclude_examples"), roster, "exclude"),
+                         "是" if item.get("emerging") is True else "否"))
             for uid in hits:
                 matches[uid][axis] = f"{primary} › {item['label_zh']}" if primary else item["label_zh"]
             for level, records in concentration.items():
@@ -308,9 +458,9 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
                 frozen_note = item.get("frozen_axis_note")
                 if isinstance(frozen_note, str) and frozen_note.strip():
                     frozen_notes.append((tid, item["label_zh"], f"{len(hits)}/{denominator} ({share})", frozen_note.strip()))
-        axis_tables.append((f"{label}（占比分母 {denominator} 款）",
-                            ("tag_id", "一级", "短词", "定义", "命中数", "占比",
-                             "报告名单命中", "报告名单占比", "纳入例", "排除例", "emerging"), rows))
+        axis_tables.append((
+            f"{label}总览（全池覆盖率分母 {discovery_denom} 款，轴内构成占比分母 {denominator} 款，"
+            f"报告名单分母 {report_denom} 款）", axis_headers, rows, axis_col_classes))
 
     dispositions = {"exceeds recommended": "保留当前短词或缩短词名", "one hit without emerging=true": "核对实证后决定保留或归入近义标签",
                     "one hit with noise_isolation=true": "核对榜单异质样本隔离理由后决定是否保留",
@@ -332,17 +482,31 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
         units_by_genre[roster[uid]["primary_subgenre"]][unit] += 1
     gaps = common.load_gap_register(gap_path, strict=False) if args.gaps or gap_path.is_file() else []
     enum = cfg["visual_unit_policy"]["controlled_enum"]
-    unit_rows = [(genre, *(counts[unit] for unit in enum),
-                  f"{l3[genre]['L3']}/{l3[genre]['roster_count']} "
-                  + ", ".join(l3[genre]["missing_half_app_ids"]) if genre in l3 else "—",
-                  ", ".join(sorted(uid for uid in roster if roster[uid]["primary_subgenre"] == genre
-                                   and units[uid] == "promo_or_portrait_only")) or "—",
-                  " / ".join(f"{g['unified_app_id']} {g.get('supplement_source', '')} {g.get('supplement_result', '')}"
-                             for g in gaps if str(g.get("unified_app_id")) in roster
-                             and roster[str(g["unified_app_id"])]["primary_subgenre"] == genre
-                             and g.get("impact_level") in ("L2", "L3")) or "—")
-                 for genre, counts in sorted(units_by_genre.items())]
-    unit_table = ("判定单元与 L3", ("品类", *enum, "L3 缺半边 ID", "L2 零实机图 ID", "补图来源与结果"), unit_rows)
+    unit_rows = []
+    for genre, counts in sorted(units_by_genre.items()):
+        info = l3.get(genre)
+        if info and info["missing_half_app_ids"]:
+            l3_cell = _signoff_fold_cell(f"L3 缺半边 {info['L3']}/{info['roster_count']} 款",
+                                         list(info["missing_half_app_ids"]))
+        elif info:
+            l3_cell = f"L3 缺半边 0/{info['roster_count']} 款"
+        else:
+            l3_cell = "—"
+        promo_ids = sorted(uid for uid in roster if roster[uid]["primary_subgenre"] == genre
+                           and units[uid] == "promo_or_portrait_only")
+        l2_cell = _signoff_fold_cell(f"L2 零实机图 {len(promo_ids)} 款", promo_ids)
+        gap_records = [" ".join(part for part in (str(g["unified_app_id"]), str(g.get("supplement_source") or ""),
+                                                  str(g.get("supplement_result") or "")) if part).strip()
+                       for g in gaps if str(g.get("unified_app_id")) in roster
+                       and roster[str(g["unified_app_id"])]["primary_subgenre"] == genre
+                       and g.get("impact_level") in ("L2", "L3")]
+        gap_cell = _signoff_fold_cell(f"补图记录 {len(gap_records)} 条", gap_records)
+        unit_rows.append((GENRE_LABELS_ZH.get(genre, genre), *(counts[unit] for unit in enum),
+                          l3_cell, l2_cell, gap_cell))
+    unit_table = ("判定单元与 L3", ("品类", *(VISUAL_UNIT_LABELS_ZH.get(unit, unit) for unit in enum),
+                                   "L3 缺半边 ID", "L2 零实机图 ID", "补图来源与结果"), unit_rows)
+    unit_col_classes = ("col-genre", *(f"col-unit-{unit}" for unit in enum),
+                        "col-l3-missing", "col-l2-zero", "col-gap-records")
     samples = []
     for uid in _signoff_sample_ids(roster, units, l3_ids, changed_ids):
         review, tagged = reviews[uid], matches[uid]
@@ -366,8 +530,15 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
         f"单个呈现标签占比最高 {result['presentation_max_share']:.1%}。拆分会改变覆盖口径。"
         if presentation_enabled else "按主题材与融合轴的命中分布核对集中标签。"
     )
+    boundary_rows = _signoff_cross_track_boundary(entries, hits_by_id, reviews, roster, cfg)
+    if boundary_rows:
+        boundary_note = ("跨轨词条边界摘要列出 " + str(len(boundary_rows)) + " 个需复核词条："
+                         + "、".join(f"{label}（命中 {hits} 款）" for _, label, _, hits, _ in boundary_rows)
+                         + "，详见附录「跨轨词条边界摘要」。")
+    else:
+        boundary_note = "跨轨词条边界摘要未见同时存在两轨候选或对象轨含场所张力的主题材词条。"
     decisions = [
-        ("词条边界", f"草稿收录 {result['vocab_count']} 词。相近词的纳入边界将决定预标归类。",
+        ("词条边界", f"草稿收录 {result['vocab_count']} 词。{boundary_note}相近词的纳入边界将决定预标归类。",
          "沿用当前定义与例子", "指定词条，修改边界后重验", "axes"),
         ("告警词处置", f"脚本报出 {len(warnings)} 条告警。保留告警词需要结合用词与命中实证。",
          "按附录逐条确认", "指定告警词，改名或归入近义标签", "warnings"),
@@ -391,18 +562,21 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
     hash_lines = "\n".join(f"{name} {value}" for name, value in hashes.items())
     sample_cards = "".join(f'<article class="vocab-card" data-sample-card><h3>{E(title)}</h3><p>{E(tags)}</p><p>{E(source)}</p></article>'
                            for title, tags, source in samples)
-    tables = "".join(f"<h3>{title}</h3>{_signoff_table(title, headers, rows)}" for title, headers, rows in axis_tables)
+    tables = "".join(f"<h3>{title}</h3>{_signoff_table(title, headers, rows, col_classes=classes)}"
+                     for title, headers, rows, classes in axis_tables)
     frozen_table_html = (
         _signoff_table("冻结轴集中度说明", ("tag_id", "短词", "命中占比", "冻结轴不可再分说明"), frozen_notes)
         if frozen_notes else ""
     )
-    if frozen_notes and not concentration["groups"] and not concentration["products"]:
-        concentration_html = frozen_table_html
+    if not (frozen_notes or concentration["groups"] or concentration["products"]):
+        concentration_html = f'<p class="muted signoff-concentration-empty">{EMPTY_CONCENTRATION_NOTE}。</p>'
     else:
-        groups = _signoff_table("集中度分组论证", ("tag_id", "判据与依据"), concentration["groups"])
-        products = _signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"])
-        concentration_html = f"{frozen_table_html}{groups}{products}"
-    concentration_md = ""
+        parts = [frozen_table_html]
+        if concentration["groups"]:
+            parts.append(_signoff_table("集中度分组论证", ("tag_id", "判据与依据"), concentration["groups"]))
+        if concentration["products"]:
+            parts.append(_signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"]))
+        concentration_html = "".join(parts)
     if frozen_notes or concentration["groups"] or concentration["products"]:
         concentration_md_parts = []
         if frozen_notes:
@@ -418,11 +592,33 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
                 _signoff_table("集中度逐款明细", ("tag_id", "产品与依据"), concentration["products"], markdown=True)
             )
         concentration_md = "## 两层集中度\n\n" + "".join(concentration_md_parts)
+    else:
+        concentration_md = f"## 两层集中度\n\n{EMPTY_CONCENTRATION_NOTE}。\n\n"
+    boundary_title = "跨轨词条边界摘要"
+    boundary_table_title = "跨轨边界词条"
+    boundary_headers = ("标签 ID（tag_id）", "短词", "所属轨道", "命中数", "边界信号")
+    boundary_classes = ("col-tag-id", "col-label", "col-track", "col-hits", "col-signals")
+    boundary_intro = ("按当前草稿动态汇总：命中产品的 Pass 1 主题材候选同时覆盖两轨（两轨候选并存），"
+                      "或对象操作轨词条的命中产品具体包装命中经营场所词（对象轨含场所张力），即列为边界复核词条；"
+                      "张力信号只在输入携带 venue_skin 时计入。")
+    boundary_empty = "当前草稿没有同时存在两轨候选或对象轨含场所张力的主题材词条。"
+    if boundary_rows:
+        boundary_html = (f'<p class="muted signoff-boundary-intro">{E(boundary_intro)}</p>'
+                         + _signoff_table(boundary_table_title, boundary_headers, boundary_rows,
+                                          col_classes=boundary_classes))
+        boundary_md = (f"## {boundary_title}\n\n{boundary_intro}\n\n"
+                       + _signoff_table(boundary_table_title, boundary_headers, boundary_rows, markdown=True))
+    else:
+        boundary_html = (f'<p class="muted signoff-boundary-intro">{E(boundary_intro)}</p>'
+                         f'<p class="muted signoff-boundary-empty">{E(boundary_empty)}</p>')
+        boundary_md = f"## {boundary_title}\n\n{boundary_intro}{boundary_empty}\n\n"
     denoms = ('<section class="signoff-two-denoms">'
               f'<p class="signoff-denom"><strong>发现池分母 {discovery_denom} 款</strong>：本轮发现池全量，'
-              '取自 product_roster.json 的 stats.total_products，三轴总览的占比与覆盖率按此分母计算。</p>'
+              '取自 product_roster.json 的 stats.total_products。各轴总览表的「全池覆盖率」＝该词命中数 ÷ 发现池分母；'
+              '「轴内构成占比」的分母是该轴命中数（见表题），只反映词条在本轴内的构成，两类占比不混用。</p>'
               f'<p class="signoff-denom"><strong>报告名单分母 {report_denom} 款</strong>：'
-              '取自 product_roster.json 的 stats.report_products，报告名单命中数与占比按此分母计算。</p>'
+              '取自 product_roster.json 的 stats.report_products。各轴总览表的「报告名单命中」与'
+              '「报告名单占比」（报告名单命中 ÷ 报告名单分母）按此分母计算。</p>'
               '</section>')
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">{meta}<title>词表签字</title><style>{STYLE}</style></head>
@@ -434,17 +630,22 @@ def render_signoff(args, *, validate_vocab, extract_vocab_entries, extract_produ
 <details id="script_gate_receipt"><summary>脚本绿灯回执</summary><pre>{E(json.dumps(receipt, ensure_ascii=False, indent=2))}</pre></details></header>
 <section class="dash-section"><h2>决策卡</h2>{''.join(cards)}</section>{diff_html}
 {matrix_html}
-<section class="dash-section signoff-axis-table" id="axes"><h2>三轴总览</h2>{tables}</section>
+<section class="dash-section signoff-axis-table" id="axes"><h2>启用轴总览</h2>{tables}</section>
 <section class="dash-section"><h2>{len(samples)} 款样例</h2>{sample_cards}</section>
 <details class="dash-section"><summary>附录</summary><h3 id="warnings">告警与处置</h3>{_signoff_table(*warning_table)}
-<h3 id="concentration">两层集中度</h3>{concentration_html}<h3>判定单元与 L3</h3>{_signoff_table(*unit_table)}
+<h3 id="concentration">两层集中度</h3>{concentration_html}<h3>判定单元与 L3</h3>{_signoff_table(*unit_table, col_classes=unit_col_classes)}
+<h3 id="cross_track_boundary">{boundary_title}</h3>{boundary_html}
 <h3 id="fusion_zero_audit">融合归零审计</h3><pre>{E(audit)}</pre></details></main></body></html>"""
-    markdown = (f"# 词表签字 · {args.preset}\n\n发现池分母 {discovery_denom} 款，报告名单分母 {report_denom} 款。\n\n"
+    markdown = (f"# 词表签字 · {args.preset}\n\n发现池分母 {discovery_denom} 款（全池覆盖率分母），报告名单分母 {report_denom} 款"
+                "（报告名单占比分母）；轴内构成占比分母见各轴总览表题。\n\n"
                 f"{coverage}\n\n" + "\n".join(f"- {line}" for line in hash_lines.splitlines())
                 + "\n\n## 题材 × 品类分布矩阵\n\n" + matrix_md
-                + "## 三轴总览\n\n" + "".join(_signoff_table(*table, markdown=True) for table in axis_tables)
+                + "## 启用轴总览\n\n" + "".join(
+                    _signoff_table(title, headers, rows, markdown=True, col_classes=classes)
+                    for title, headers, rows, classes in axis_tables)
                 + "## 告警\n\n" + _signoff_table(*warning_table, markdown=True) + concentration_md + "## 判定单元与 L3\n\n"
-                + _signoff_table(*unit_table, markdown=True) + f"## {len(samples)} 款样例\n\n"
+                + _signoff_table(*unit_table, markdown=True, col_classes=unit_col_classes) + boundary_md
+                + f"## {len(samples)} 款样例\n\n"
                 + "".join(f"### {E(title)}\n\n{E(tags)}\n\n{E(source)}\n\n" for title, tags, source in samples)
                 + "## 拍板问题\n\n" + "".join(decision_md))
     html = re.sub(r"localstorage", lambda match: f"&#{ord(match[0][0])};{match[0][1:]}", html, flags=re.I)

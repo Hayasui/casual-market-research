@@ -17,7 +17,7 @@
   --amber: #946016;
   --amber-bg: #fbf6eb;
   --amber-line: #ebd8b4;
-  --red: #b54e48;
+  --red: #9c3c36;
   --red-bg: #faece9;
   --blue: #2f5f98;
   --blue-bg: #ebf2fa;
@@ -100,7 +100,7 @@ pre {
   border-bottom: 1px solid var(--line-soft);
 }
 .brand-kicker {
-  font: 700 10px/1.4 ui-monospace, Consolas, monospace;
+  font: 700 11px/1.4 ui-monospace, Consolas, monospace;
   letter-spacing: 1.4px;
   color: var(--accent);
 }
@@ -119,7 +119,7 @@ pre {
 .sidebar-nav .sub-nav { list-style: none; margin: 2px 0 6px 10px; padding: 0 0 0 8px; border-left: 1px solid var(--line); }
 .sidebar-nav .sub-nav a { padding: 4px 8px; font-size: 12px; color: var(--muted); }
 .nav-dim {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--amber);
   background: var(--amber-bg);
   padding: 1px 4px;
@@ -229,11 +229,12 @@ pre {
   font-weight: 600;
   line-height: 1.4;
   padding: 2px 8px;
+  min-height: 24px;
   border-radius: 999px;
   border: 1px solid transparent;
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
-.tag-pill { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.tag-pill { white-space: normal; overflow-wrap: anywhere; word-break: keep-all; max-width: 100%; }
 .tag-pill:hover { text-decoration: none; filter: brightness(0.96); }
 .axis-theme_primary { background: var(--blue-bg); color: var(--blue); border-color: var(--blue-line); }
 .axis-presentation { background: var(--purple-bg); color: var(--purple); border-color: var(--purple-line); }
@@ -244,7 +245,7 @@ pre {
 /* Metric values & citations */
 .metric-value { font-variant-numeric: tabular-nums; font-weight: 650; }
 .source-ref {
-  font: 600 10px/1.2 ui-monospace, Consolas, monospace;
+  font: 600 11px/1.2 ui-monospace, Consolas, monospace;
   color: var(--accent);
   background: var(--soft);
   padding: 1px 4px;
@@ -338,9 +339,20 @@ figcaption {
   font-variant-numeric: tabular-nums;
 }
 html.js-enabled table.sortable-table th[data-sort-col] { cursor: pointer; user-select: none; }
-html.js-enabled table.sortable-table th[data-sort-col]::after { content: " ↕"; opacity: 0.45; font-size: 10px; }
+html.js-enabled table.sortable-table th[data-sort-col]::after { content: " ↕"; opacity: 0.55; font-size: 11px; }
 html.js-enabled table.sortable-table th[data-sort-dir="asc"]::after { content: " ↑"; opacity: 1; color: var(--accent); }
 html.js-enabled table.sortable-table th[data-sort-dir="desc"]::after { content: " ↓"; opacity: 1; color: var(--accent); }
+/* T04–T07 品类明细表：横向滚动时冻结首列（位次），滚动条滑过时产品仍留在视野内 */
+table.sticky-first-col thead th:first-child,
+table.sticky-first-col tbody td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: inset -1px 0 0 var(--line);
+}
+table.sticky-first-col thead th:first-child { background: #f3f7f5; z-index: 2; }
+table.sticky-first-col tbody td:first-child { background: #ffffff; }
+table.sticky-first-col tbody tr:hover > td:first-child { background: #fafcfa; }
 
 details.info-fold, details.card-details {
   border: 1px solid var(--line);
@@ -388,6 +400,7 @@ html.js-enabled .dashboard-filter-bar { display: block; }
   color: var(--ink);
   font-size: 11.5px;
   padding: 4px 10px;
+  min-height: 24px;
   border-radius: 6px;
 }
 .filter-actions button:hover { border-color: var(--accent); color: var(--accent); }
@@ -397,8 +410,10 @@ html.js-enabled .dashboard-filter-bar { display: block; }
 .filter-results { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 8px; }
 .filter-chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .filter-chip {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   max-width: 100%;
+  min-height: 24px;
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1.4;
@@ -411,6 +426,8 @@ html.js-enabled .dashboard-filter-bar { display: block; }
   overflow-wrap: anywhere;
 }
 .is-filter-hidden { display: none !important; }
+.is-filter-dimmed { opacity: 0.45; transition: opacity 0.12s ease; }
+.is-filter-dimmed:hover, .is-filter-dimmed:focus-within { opacity: 0.82; }
 
 /* Pure CSS Radio Tabs for Section 2 */
 .css-tabs { position: relative; }
@@ -524,7 +541,7 @@ html.js-enabled .dashboard-filter-bar { display: block; }
   border-radius: 11px;
   background: #eff3f1;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -545,8 +562,8 @@ html.js-enabled .dashboard-filter-bar { display: block; }
   margin-bottom: 8px;
 }
 .mini-kpi-row > div { min-width: 0; }
-.mini-kpi-row span { display: block; font-size: 10.5px; color: var(--muted); }
-span.lifetime-start { display: block; font-size: 9.5px; color: var(--muted); }
+.mini-kpi-row span { display: block; font-size: 11px; color: var(--muted); }
+span.lifetime-start { display: block; font-size: 11px; color: var(--muted); }
 .mini-kpi-row strong {
   display: block;
   font-size: 12px;
@@ -599,14 +616,15 @@ h2 + .subsec-title { margin-top: 6px; }
 }
 td.heat-absent {
   background: #f8f9f8;
-  color: #8c9a9e;
+  color: #55656a;
   border-style: dashed;
   text-align: center;
 }
 td.heat-singleton { background: var(--amber-bg); color: #7a4f12; }
 td.heat-moderate { background: #e6f4ec; color: #165947; }
 td.heat-crowded { background: #c9e6d8; color: #0d3e31; }
-td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
+td.heat-missing { background: #fbf8f1; color: #7a5c1e; text-align: center; }
+.matrix-table td a { color: var(--accent-deep); }
 
 .signal-badge { display: inline-block; white-space: normal; text-align: center; line-height: 1.35; border-radius: 6px; padding: 3px 7px; }
 .signal-badge .sig-main, .signal-badge .sig-sub { display: inline-block; white-space: nowrap; }
@@ -626,7 +644,7 @@ td.heat-missing { background: #fbf8f1; color: #997942; text-align: center; }
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  min-height: 22px;
+  min-height: 24px;
   padding: 1px 7px;
   border: 1px solid #76a99a;
   border-radius: 999px;
@@ -733,7 +751,7 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
   min-width: 0;
 }
 .cd-item-main > a, .cd-waist-name { font-weight: 650; }
-.cd-item-main .rank-badge { font-size: 10.5px; padding: 1px 6px; }
+.cd-item-main .rank-badge { font-size: 11px; padding: 1px 6px; }
 .cd-list.is-waist .rank-badge {
   background: #e7eeeb;
   color: #465f60;
@@ -769,7 +787,7 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
 }
 .cd-venue-skin small {
   margin-right: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   color: #346257;
 }
@@ -918,6 +936,18 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
   .mini-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-section { padding: 16px; }
 }
+@media (max-width: 900px) {
+  /* T01 市场盘面在 820px 只差二十余像素：收紧单元格内边距，避免无谓横滚 */
+  #sec-market .data-table th,
+  #sec-market .data-table td { padding-left: 8px; padding-right: 8px; }
+}
+@media (max-width: 720px) {
+  /* 窄屏矩阵表：给首列与数值列留出可读下限，以容器内横滚换掉单字竖排与行高膨胀 */
+  .matrix-table thead th:first-child,
+  .matrix-table tbody td:first-child { min-width: 132px; }
+  .matrix-table th[data-subgenre],
+  .matrix-table td[data-subgenre] { min-width: 96px; }
+}
 @media (max-width: 540px) {
   .kpi-grid { grid-template-columns: 1fr; }
   .cd-inner { padding: 8px 10px; }
@@ -940,6 +970,13 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
   td.heat-absent, span.waist-only-summary { color: #4b6568; }
   a.cell-drill.is-waist-only { color: #4b6568 !important; }
   a { color: inherit; }
+  /* 无脚本（zero_js）折叠块在打印稿中不会展开：在折叠摘要后直接给出提示 */
+  html:not(.js-enabled) details.info-fold:not([open]) > summary::after,
+  html:not(.js-enabled) details.card-details:not([open]) > summary::after {
+    content: "（无脚本打印稿：本块保持折叠，内容未随纸面输出）";
+    font-weight: 500;
+    color: #4b6568;
+  }
 }
 
 /* Signoff Page */
@@ -959,7 +996,37 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
   margin-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
-.signoff-shell .data-table th, .signoff-shell .data-table td.num { white-space: normal; }
+/* 签字页表格：表头与短字段不折行，长文本列只按词折行，宽表交给容器内横滚 */
+.signoff-shell .data-table th {
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+.signoff-shell .data-table td { overflow-wrap: break-word; word-break: normal; }
+.signoff-shell .data-table small { font-size: 11px; line-height: 1.4; }
+.signoff-shell .data-table td.num { white-space: nowrap; }
+.signoff-shell .data-table .col-tag-id { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.signoff-shell .data-table .col-domain,
+.signoff-shell .data-table .col-label,
+.signoff-shell .data-table .col-track,
+.signoff-shell .data-table .col-hits,
+.signoff-shell .data-table .col-pool-coverage,
+.signoff-shell .data-table .col-axis-share,
+.signoff-shell .data-table .col-report-hits,
+.signoff-shell .data-table .col-report-share,
+.signoff-shell .data-table .col-emerging { white-space: nowrap; word-break: keep-all; }
+.signoff-shell .data-table .col-definition { min-width: 13em; line-height: 1.55; }
+.signoff-shell .data-table .col-include-examples,
+.signoff-shell .data-table .col-exclude-examples { min-width: 11em; line-height: 1.5; }
+.signoff-shell .data-table [class*="col-unit-"],
+.signoff-shell .data-table .col-genre { white-space: nowrap; word-break: keep-all; }
+.signoff-shell .data-table .col-l3-missing,
+.signoff-shell .data-table .col-l2-zero { min-width: 12em; }
+.signoff-shell .data-table .col-gap-records { min-width: 15em; }
+.signoff-shell .signoff-fold > summary,
+.signoff-shell .example-fold > summary { padding: 2px 0; white-space: nowrap; }
+.signoff-shell .signoff-fold-list,
+.signoff-shell .example-list { margin: 4px 0 0; padding-left: 18px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .signoff-two-denoms {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
@@ -974,13 +1041,20 @@ tr.cell-detail:hover > td.cell-detail-td { background: #f6faf8; }
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
-.signoff-matrix-section .table-wrap { overflow-x: auto; max-width: 100%; }
-.signoff-axis-table .data-table { table-layout: auto; }
+.signoff-matrix-section .table-wrap,
+.signoff-axis-table .table-wrap,
+.signoff-shell details.dash-section .table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.signoff-axis-table .data-table { table-layout: auto; width: 100%; }
 .signoff-axis-table .data-table th,
 .signoff-axis-table .data-table th.num,
 .signoff-axis-table .data-table td.num {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: normal;
 }
 .signoff-decision-card {
   min-width: 0;
@@ -1053,6 +1127,48 @@ span[data-market-empty] {
   font-size: 11.5px;
 }
 
+/* 表 2.1a / 2.1b 单元格内的报告款数、收入与有效收入覆盖；缺收入与合成事实提示 */
+.cell-rev-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 2px;
+  margin-top: 3px;
+}
+.cell-rev-line [data-revenue] { margin-top: 0; }
+.cell-report-count {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #33484f;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rev-cov-note {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #33484f;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sig-fact {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #33484f;
+  font-variant-numeric: tabular-nums;
+}
+.cd-rev-missing {
+  color: #7a4f12;
+  background: #fbf6eb;
+  border: 1px dashed #c9a35a;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11.5px;
+  white-space: normal;
+}
+
 .cd-sec-title {
   margin: 0 0 4px;
   color: var(--ink);
@@ -1080,8 +1196,24 @@ div[data-drill-offlist] > ul { margin-bottom: 0; }
   overflow-wrap: anywhere;
 }
 .domain-no-anchor { background: #f0f2f3; color: #46555b; }
-.row-scene-chips { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 4px; }
+.row-scene-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 4px; margin-top: 4px; }
+.row-scene-chips .row-scene-chip { word-break: keep-all; }
 .row-scene-chip { background: var(--soft); color: var(--accent-deep); }
+.row-scene-chips-prefix {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #33484f;
+  white-space: nowrap;
+}
+/* 表 2.1b：具体包装词只作中性参照，不沿用主题材胶囊的青绿底色 */
+.row-scene-chip.is-venue-skin-chip {
+  background: #f1f3f4;
+  color: #3d4d53;
+  border-color: #d5dcdf;
+  font-weight: 500;
+}
 
 [data-scene-preview] {
   min-width: 0; max-width: 100%;
@@ -1105,6 +1237,14 @@ div[data-drill-offlist] > ul { margin-bottom: 0; }
   color: #3f555c;
   font-size: 11.5px;
   line-height: 1.45;
+}
+
+/* 附录五缺项登记：状态列（如 open）不折行，保持字段原样 */
+#sec-appendix td.gap-status,
+#sec-appendix th.gap-status {
+  white-space: nowrap;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
 }
 
 [data-scene-preview] .scene-tag-list,
@@ -1169,7 +1309,7 @@ div[data-drill-offlist] > ul { margin-bottom: 0; }
   display: block;
   margin-top: 3px;
   color: #3f555c;
-  font-size: 10.5px; line-height: 1.35;
+  font-size: 11px; line-height: 1.35;
   overflow-wrap: anywhere;
 }
 

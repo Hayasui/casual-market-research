@@ -106,32 +106,27 @@ APPROVED_INLINE_JS = """document.documentElement.classList.add('js-enabled');
   const hitsOnly = byId('js-filter-only');
   const panels = document.querySelectorAll('.tab-panel');
   const charts = document.querySelectorAll('#sec-subgenres .chart-box');
-
   function updateVisibility(){
     const hide = hitsOnly.checked;
     if(hide) byId('tab-radio-all').checked = true;
-    for(const card of cards){
-      card.classList.toggle('is-filter-hidden', hide && !card.classList.contains('is-filtered-hit'));
-    }
-    for(const panel of panels){
-      panel.classList.toggle('is-filter-hidden', hide && !panel.querySelector('.is-filtered-hit'));
-    }
+    for(const card of cards) card.classList.toggle('is-filter-hidden', hide && !card.classList.contains('is-filtered-hit'));
+    for(const panel of panels) panel.classList.toggle('is-filter-hidden', hide && !panel.querySelector('.is-filtered-hit'));
     for(const chart of charts) chart.classList.toggle('is-filter-hidden', hide);
   }
-
   function applyTagFilter(tagId){
+    const active = Boolean(tagId);
+    const total = cards.length;
     const matches = new Map();
     for(const card of cards){
-      const hit = Boolean(tagId) && card.dataset.tags.split(',').includes(tagId);
+      const hit = active && card.dataset.tags.split(',').includes(tagId);
       card.classList.toggle('is-filtered-hit', hit);
-      if(hit && (!matches.has(card.dataset.uid) || card.classList.contains('product-card'))){
-        matches.set(card.dataset.uid, card);
-      }
+      card.classList.toggle('is-filter-dimmed', active && !hit);
+      if(hit && (!matches.has(card.dataset.uid) || card.classList.contains('product-card'))) matches.set(card.dataset.uid, card);
     }
     for(const button of buttons){
-      const active = button.dataset.tagId === tagId;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', String(active));
+      const on = button.dataset.tagId === tagId;
+      button.classList.toggle('is-active', on);
+      button.setAttribute('aria-pressed', String(on));
     }
     const groups = new Map();
     for(const card of matches.values()){
@@ -151,20 +146,13 @@ APPROVED_INLINE_JS = """document.documentElement.classList.add('js-enabled');
       groups.get(subgenre).appendChild(chip);
     }
     results.replaceChildren(...groups.values());
-    status.textContent = tagId ? '已按标签筛选命中 ' + matches.size + ' 款产品' : '全部产品可见';
-    hitsOnly.disabled = !tagId;
+    status.textContent = active ? '已按标签筛选命中 ' + matches.size + ' 款 / 共 ' + total + ' 张，可勾选只看命中卡片' : '全部产品可见';
+    hitsOnly.disabled = !active;
     updateVisibility();
   }
-
-  for(const button of buttons){
-    button.addEventListener('click', () => applyTagFilter(button.dataset.tagId));
-  }
-  byId('js-filter-clear').addEventListener('click', () => {
-    hitsOnly.checked = false;
-    applyTagFilter('');
-  });
+  for(const button of buttons) button.addEventListener('click', () => applyTagFilter(button.dataset.tagId));
+  byId('js-filter-clear').addEventListener('click', () => { hitsOnly.checked = false; applyTagFilter(''); });
   hitsOnly.addEventListener('change', updateVisibility);
-
   const setCell = (row, open) => {
     if(!row) return;
     row.classList.toggle('is-open', open);
@@ -184,63 +172,53 @@ APPROVED_INLINE_JS = """document.documentElement.classList.add('js-enabled');
     });
   }
   function revealAnchor(hash){
-    if(hash.startsWith('#src-')){
-      const sources = byId('sources-fold');
-      if(sources) sources.open = true;
-    } else if(hash.startsWith('#prod-') || hash.startsWith('#new-')){
+    if(hash.startsWith('#src-')){ const sources = byId('sources-fold'); if(sources) sources.open = true; }
+    else if(hash.startsWith('#prod-') || hash.startsWith('#new-')){
       const target = byId(hash.slice(1));
-      if(hitsOnly.checked && target?.classList.contains('is-filter-hidden')){
-        hitsOnly.checked = false;
-        updateVisibility();
-      }
+      if(hitsOnly.checked && target?.classList.contains('is-filter-hidden')){ hitsOnly.checked = false; updateVisibility(); }
       const panel = target?.closest('.tab-panel');
       if(panel) byId('tab-radio-' + panel.id.slice(6)).checked = true;
-    } else if(hash.startsWith('#cd-')){
-      setCell(byId(hash.slice(1)), true);
-    }
+    } else if(hash.startsWith('#cd-')) setCell(byId(hash.slice(1)), true);
   }
   document.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
-    if(link && !event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey){
-      revealAnchor(link.hash);
-    }
+    if(link && !event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) revealAnchor(link.hash);
   });
   window.addEventListener('hashchange', () => revealAnchor(location.hash));
   revealAnchor(location.hash);
-  var headers = document.querySelectorAll('table.sortable-table th[data-sort-col]');
-  for(var h=0;h<headers.length;h++){
-    headers[h].addEventListener('click', function(){
-      var col = parseInt(this.getAttribute('data-sort-col'), 10);
-      var asc = this.getAttribute('data-sort-dir') !== 'asc';
-      this.setAttribute('data-sort-dir', asc ? 'asc' : 'desc');
-      var tbody = this.closest('table').querySelector('tbody');
-      if(!tbody){ return; }
-      var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
-      rows.sort(function(a, b){
-        var ac = a.children[col], bc = b.children[col];
-        var av = ac ? (ac.getAttribute('data-sort-val') || ac.textContent || '') : '';
-        var bv = bc ? (bc.getAttribute('data-sort-val') || bc.textContent || '') : '';
-        var an = parseFloat(av), bn = parseFloat(bv);
-        if(!isNaN(an) && !isNaN(bn)){ return asc ? (an - bn) : (bn - an); }
-        return asc ? av.localeCompare(bv) : bv.localeCompare(av);
-      });
-      for(var r=0;r<rows.length;r++){ tbody.appendChild(rows[r]); }
+  function sortBy(header){
+    const col = parseInt(header.getAttribute('data-sort-col'), 10);
+    const asc = header.getAttribute('data-sort-dir') !== 'asc';
+    header.setAttribute('data-sort-dir', asc ? 'asc' : 'desc');
+    header.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+    const tbody = header.closest('table').querySelector('tbody');
+    if(!tbody) return;
+    const rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
+    rows.sort((a, b) => {
+      const ac = a.children[col], bc = b.children[col];
+      const av = ac ? (ac.getAttribute('data-sort-val') || ac.textContent || '') : '';
+      const bv = bc ? (bc.getAttribute('data-sort-val') || bc.textContent || '') : '';
+      const an = parseFloat(av), bn = parseFloat(bv);
+      if(!isNaN(an) && !isNaN(bn)) return asc ? an - bn : bn - an;
+      return asc ? av.localeCompare(bv) : bv.localeCompare(av);
+    });
+    for(const row of rows) tbody.appendChild(row);
+  }
+  for(const header of document.querySelectorAll('table.sortable-table th[data-sort-col]')){
+    header.addEventListener('click', () => sortBy(header));
+    header.addEventListener('keydown', event => {
+      if(event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar'){ event.preventDefault(); sortBy(header); }
     });
   }
-  var expBtn = document.getElementById('js-expand-all');
-  if(expBtn){
-    expBtn.addEventListener('click', function(){
-      var all = document.querySelectorAll('main details');
-      for(var d=0;d<all.length;d++){ all[d].open = true; }
-    });
-  }
-  var colBtn = document.getElementById('js-collapse-all');
-  if(colBtn){
-    colBtn.addEventListener('click', function(){
-      var all = document.querySelectorAll('main details');
-      for(var d=0;d<all.length;d++){ all[d].open = false; }
-    });
-  }
+  const expandBtn = byId('js-expand-all'), collapseBtn = byId('js-collapse-all');
+  if(expandBtn) expandBtn.addEventListener('click', () => { for(const d of document.querySelectorAll('main details')) d.open = true; });
+  if(collapseBtn) collapseBtn.addEventListener('click', () => { for(const d of document.querySelectorAll('main details')) d.open = false; });
+  window.addEventListener('beforeprint', () => {
+    for(const d of document.querySelectorAll('details:not([open])')){ d.dataset.printFolded = '1'; d.open = true; }
+  });
+  window.addEventListener('afterprint', () => {
+    for(const d of document.querySelectorAll('details[data-print-folded]')){ d.open = false; delete d.dataset.printFolded; }
+  });
 })();"""
 
 
@@ -635,7 +613,7 @@ def _narrative_summary(tp: dict) -> str:
 
 
 def _render_cell_detail_item(ctx: RenderContext, product: dict, current_axis: str, *, is_waist: bool = False,
-                             drill_group: str = "") -> str:
+                             drill_group: str = "", revenue_missing: bool = False) -> str:
     vs_policy = ctx.blacklist_cfg.get("venue_skin_policy") or {}
     vs_field = str(vs_policy.get("field_name") or "venue_skin")
     vs_label = str(vs_policy.get("display_label_zh") or "具体包装")
@@ -671,14 +649,18 @@ def _render_cell_detail_item(ctx: RenderContext, product: dict, current_axis: st
                 for value in (name, pub, vs_val, orth_label, narrative_text)
             ]
         pub_html = f' <span class="cd-pub">{pub}</span>' if pub else ""
-        rev_tok = ctx.midx.total_tok(
-            "product", product["entity_id"], "revenue",
-            divisor=1_000_000 if not drill_group else 1, suffix="M USD" if not drill_group else "USD",
-        )[0]
+        if revenue_missing:
+            rev_html = '<span class="cd-rev cd-rev-missing">收入未取到（见附录五缺项登记）</span>'
+        else:
+            rev_tok = ctx.midx.total_tok(
+                "product", product["entity_id"], "revenue",
+                divisor=1_000_000 if not drill_group else 1, suffix="M USD" if not drill_group else "USD",
+            )[0]
+            rev_html = f'<span class="cd-rev">{rev_tok}</span>'
         head_parts = (
             f'<span class="rank-badge">{esc(rank_badge)}</span> '
             f'{_product_link(ctx, product, display=name)}{pub_html} '
-            f'<span class="cd-rev">{rev_tok}</span>'
+            f'{rev_html}'
         )
     orth_tag = f'<span class="cd-orth-tag">{esc(orth_label)}</span>' if ctx.show_presentation else ""
     fusion_html = []
@@ -746,8 +728,10 @@ def _render_matrix_rows(ctx: RenderContext, rows: list[dict], columns: list[str]
             label_html += f' <span class="badge badge-muted">仅十一到三十名发现（发现池 {pool_hits} 款）</span>'
         scene_words = row_scene_words.get(tid)
         if axis == "theme_primary" and scene_words:
-            chips = "".join(f'<span class="row-scene-chip">{esc(word)}</span>' for word in scene_words)
-            label_html += f'<div class="row-scene-chips">{chips}</div>'
+            chip_cls = "row-scene-chip is-venue-skin-chip" if scene_preview else "row-scene-chip"
+            prefix = '<span class="row-scene-chips-prefix">具体包装：</span>' if scene_preview else ""
+            chips = "".join(f'<span class="{chip_cls}">{esc(word)}</span>' for word in scene_words)
+            label_html += f'<div class="row-scene-chips">{prefix}{chips}</div>'
         tds = [f'<td>{label_html}</td>']
         detail_rows = []
         for sg_id in columns:
@@ -777,24 +761,30 @@ def _render_matrix_rows(ctx: RenderContext, rows: list[dict], columns: list[str]
                 if not (n or m or revenue or c["offlist_report_products"] or w_cnt):
                     tds.append(f'{td}<span class="heat-absent" data-market-empty>—</span></td>')
                     continue
+                covered = c.get("revenue_covered_count")
+                cov_note = (f'<small class="rev-cov-note">（有效收入 {covered}/{cnt} 款）</small>'
+                            if isinstance(covered, int) and covered < cnt else "")
                 tds.append(
-                    f'{td}<div data-capsule>{drill_open}TOP30 {n} 款（其中报告 {m} 款）{drill_end}</div>'
+                    f'{td}<div data-capsule>{drill_open}收入榜样本 {n} 款（含前十报告 {m} 款）{drill_end}</div>'
+                    f'<div class="cell-rev-line"><span class="cell-report-count">报告 {cnt} 款 · </span>'
                     f'<span data-revenue data-metric data-metric-ref="matrix.{esc(tid)}.{esc(sg_id)}.revenue_6m_usd">'
-                    f'US$ {revenue:,.2f}</span>{exemplar_html}</td>'
+                    f'US$ {revenue:,.2f}</span>{cov_note}</div>{exemplar_html}</td>'
                 )
                 ranked_items = "".join(
                     _render_cell_detail_item(ctx, ctx.prod_by_uid[str(p["unified_app_id"])], axis,
-                                             drill_group="ranked")
+                                             drill_group="ranked",
+                                             revenue_missing="revenue_6m_usd" in p and p["revenue_6m_usd"] is None)
                     for p in c["report_products"]
                 )
                 offlist_items = "".join(
                     _render_cell_detail_item(ctx, ctx.prod_by_uid[str(p["unified_app_id"])], axis,
-                                             drill_group="offlist")
+                                             drill_group="offlist",
+                                             revenue_missing="revenue_6m_usd" in p and p["revenue_6m_usd"] is None)
                     for p in c["offlist_report_products"]
                 )
                 report_list_html = (
                     f'<ol class="cd-list" data-drill-ranked>{ranked_items}</ol>'
-                    '<div data-drill-offlist><p class="cd-sec-title">TOP30 之外值得关注</p>'
+                    '<div data-drill-offlist><p class="cd-sec-title">其他报告席位</p>'
                     f'<ul class="cd-list">{offlist_items}</ul></div>'
                 )
                 revenue_label = f"US$ {revenue:,.2f}"
@@ -843,7 +833,14 @@ def _render_matrix_rows(ctx: RenderContext, rows: list[dict], columns: list[str]
             signal_html = esc(main)
             if opening:
                 signal_html = f'<span class="sig-main">{signal_html}</span><span class="sig-sub">{esc(opening + sub)}</span>'
-            tds.append(f'<td><span class="signal-badge sig-{esc(signal_code)}">{signal_html}</span></td>')
+            supply_fact = r.get("merge_supply_fact") or {}
+            fact_html = ""
+            if isinstance(supply_fact, dict) and int(supply_fact.get("report_count") or 0) > 0:
+                fact_rev = supply_fact.get("revenue_6m_usd")
+                fact_rev_text = f"US$ {float(fact_rev):,.2f}" if isinstance(fact_rev, (int, float)) else "US$ —"
+                fact_html = (f'<div class="sig-fact">合成报告 {int(supply_fact["report_count"])} 款'
+                             f' · {esc(fact_rev_text)}</div>')
+            tds.append(f'<td><span class="signal-badge sig-{esc(signal_code)}">{signal_html}</span>{fact_html}</td>')
         if scene_preview:
             tds.append(f'<td>{_render_scene_preview(tid, ctx.scene_rows.get(tid, []), ctx.all_prod_by_uid)}</td>')
         out.append(f'<tr id="mx-r-{esc(tid)}" class="matrix-row" data-tag-id="{esc(tid)}">' + "".join(tds) + "</tr>")
@@ -920,7 +917,7 @@ def _render_matrix_table(ctx: RenderContext, table_id: str, axis_attr: str, capt
                 continue
             if pd in ctx.parent_labels:
                 badge = (
-                    ' <span class="badge badge-muted domain-no-anchor">本期无场所锚点</span>'
+                    ' <span class="badge badge-muted domain-no-anchor">本期未收录同一级题材的经营建设词</span>'
                     if track == "object_operation" and pd not in venue_domains else ""
                 )
                 body.append(
@@ -941,7 +938,7 @@ def _render_matrix_table(ctx: RenderContext, table_id: str, axis_attr: str, capt
         f'<table id="{table_id}" class="data-table matrix-table" {axis_attr}>'
         f'<caption>{caption}</caption>'
         f'<thead><tr><th>标签</th>{subgenre_th}{signal_th}{scene_th}</tr></thead>'
-        f'<tbody>{"".join(body)}</tbody></table>{note_html}</div>'
+        f'<tbody>{"".join(body)}</tbody></table></div>{note_html}'
     )
 
 
@@ -1106,8 +1103,8 @@ def build_section_1(ctx: RenderContext) -> str:
   <div class="table-wrap">
     <table class="data-table sortable-table">
       <thead><tr>
-        <th data-sort-col="0">研究品类</th><th data-sort-col="1">近 6 个月净收入</th><th data-sort-col="2">近 6 个月下载量</th>
-        <th data-sort-col="3">近 3 月收入环比</th><th data-sort-col="4">市场 CR10</th><th data-sort-col="5">近似 RPD</th>
+        <th data-sort-col="0" tabindex="0" role="button" aria-sort="none">研究品类</th><th data-sort-col="1" tabindex="0" role="button" aria-sort="none">近 6 个月净收入</th><th data-sort-col="2" tabindex="0" role="button" aria-sort="none">近 6 个月下载量</th>
+        <th data-sort-col="3" tabindex="0" role="button" aria-sort="none">近 3 月收入环比</th><th data-sort-col="4" tabindex="0" role="button" aria-sort="none">市场 CR10</th><th data-sort-col="5" tabindex="0" role="button" aria-sort="none">近似 RPD</th>
       </tr></thead>
       <tbody>{''.join(mkt_rows)}</tbody>
     </table>
@@ -1231,10 +1228,10 @@ def _render_subgenre_panel(ctx: RenderContext, sg_id: str) -> str:
         f'{"".join(charts_in_panel)}'
         f'<div class="product-grid">{"".join(cards_html)}</div>'
         f'<details class="info-fold"><summary>查看{esc(sg_cfg["display_name"])}完整数值对比表（{len(table_rows)} 款）</summary>'
-        f'<div class="table-wrap"><table class="data-table sortable-table"><thead><tr>'
-        f'<th data-sort-col="0">位次</th><th data-sort-col="1">产品</th><th data-sort-col="2">发行商</th>'
-        f'<th data-sort-col="3">近 6 个月净收入</th><th data-sort-col="4">近 6 个月下载量</th><th data-sort-col="5">累计下载量</th>'
-        f'<th data-sort-col="6">近 3 个月净收入环比</th><th data-sort-col="7">近似 RPD</th><th>标签</th>'
+        f'<div class="table-wrap"><table class="data-table sortable-table sticky-first-col"><thead><tr>'
+        f'<th data-sort-col="0" tabindex="0" role="button" aria-sort="none">位次</th><th data-sort-col="1" tabindex="0" role="button" aria-sort="none">产品</th><th data-sort-col="2" tabindex="0" role="button" aria-sort="none">发行商</th>'
+        f'<th data-sort-col="3" tabindex="0" role="button" aria-sort="none">近 6 个月净收入</th><th data-sort-col="4" tabindex="0" role="button" aria-sort="none">近 6 个月下载量</th><th data-sort-col="5" tabindex="0" role="button" aria-sort="none">累计下载量</th>'
+        f'<th data-sort-col="6" tabindex="0" role="button" aria-sort="none">近 3 个月净收入环比</th><th data-sort-col="7" tabindex="0" role="button" aria-sort="none">近似 RPD</th><th>标签</th>'
         f'</tr></thead><tbody>{"".join(table_rows)}</tbody></table></div></details></div>'
     )
 
@@ -1273,6 +1270,41 @@ def build_section_3(ctx: RenderContext) -> str:
   </div>
 </section>"""
     return sec3_html
+
+
+_AUDIT_CATEGORY_LABELS = {
+    "merge": "合成",
+    "match_3": "三消",
+    "simulation": "模拟经营",
+    "hybrid_puzzle": "混变益智",
+}
+_AUDIT_STAGE_LABELS = {
+    "top10_revenue": "主榜收入前十",
+    "top_revenue": "主榜收入前十候选",
+    "download_supplement": "下载增补位",
+    "whitelist_exception": "白名单特例",
+    "new_release": "近一年新品",
+    "discovery_waist": "发现池腰部",
+}
+_AUDIT_REASON_LABELS = {
+    "excluded_launch_unverified": "首发日无法核实（日序列与并集审计均无可用首发日）",
+    "excluded_republish_or_port": "换皮重发或移植",
+}
+
+
+def _audit_category_label(ctx: RenderContext, value) -> str:
+    code = str(value or "").strip()
+    return _AUDIT_CATEGORY_LABELS.get(code) or ctx.comparison_names.get(code) or code
+
+
+def _audit_stage_label(value) -> str:
+    code = str(value or "").strip()
+    return _AUDIT_STAGE_LABELS.get(code, code)
+
+
+def _audit_reason_label(value) -> str:
+    text = str(value or "").strip()
+    return _AUDIT_REASON_LABELS.get(text, text)
 
 
 def build_section_4(ctx: RenderContext) -> str:
@@ -1318,8 +1350,8 @@ def build_section_4(ctx: RenderContext) -> str:
             f'{_product_brief(tp)}{_render_product_details(ctx, p, tp)}</article>'
         )
     excl_rows = "".join(
-        f'<tr><td>{esc(e.get("subgenre_id",""))}</td><td>{esc(e.get("app_name",""))}</td>'
-        f'<td>{esc(e.get("stage",""))}</td><td>{esc(e.get("reason",""))}</td></tr>'
+        f'<tr><td>{esc(_audit_category_label(ctx, e.get("subgenre_id")))}</td><td>{esc(e.get("app_name",""))}</td>'
+        f'<td>{esc(_audit_stage_label(e.get("stage")))}</td><td>{esc(_audit_reason_label(e.get("reason")))}</td></tr>'
         for e in (ctx.roster.get("excluded_audit") or [])
     )
     fifth_by_subgenre = {p["primary_subgenre"]: p for p in new_prods if p.get("new_release_rank") == 5}
@@ -1516,22 +1548,36 @@ def build_section_2(ctx: RenderContext, opportunity_summaries: dict) -> str:
         f'{presentation_signal_note}</p>'
     ) if ctx.opportunities_enabled else ""
 
+    pool_total = len(ctx.all_prod_by_uid)
+    covered_pool = seat_total = 0
+    for pooled in ctx.all_prod_by_uid.values():
+        rank = pooled.get("subgenre_rank")
+        ranked_top10 = isinstance(rank, int) and not isinstance(rank, bool) and 1 <= rank <= 10
+        if pooled.get("in_report") is not True or ranked_top10:
+            covered_pool += 1
+        else:
+            seat_total += 1
+    if ctx.preset == "pilot":
+        pool_scope, seat_kind = "合成试点发现池", "无品类名次的报告产品"
+        matrix_revenue_note = "近 6 个月 ST 净收入按完整报告名单核算，含「其他报告席位」的近一年新品（试点模式不含下载增补位、白名单特例与合成供给状态列）。"
+    else:
+        pool_scope, seat_kind = "四品类混合发现池", "无品类名次的报告产品（白名单特例、下载增补位与无榜位的近一年新品）"
+        matrix_revenue_note = "近 6 个月 ST 净收入与合成供给状态按完整报告名单核算，含「其他报告席位」的近一年新品、下载增补位与白名单特例。"
     matrix_denominator_note = (
-        "胶囊「TOP30 N 款（其中报告 M 款）」中，N 合计主榜前十报告产品与发现池第十一至第三十名的非报告产品。"
-        "M 为 N 内已入报告名单的前十款数。"
-        + ("近 6 个月 ST 净收入按完整报告名单核算，含 TOP30 之外的近一年新品（试点模式不含下载增补位、白名单特例与合成供给状态列）。"
-           if ctx.preset == "pilot" else
-           "近 6 个月 ST 净收入与合成供给状态按完整报告名单核算，含 TOP30 之外的新品、下载增补位与白名单特例。")
+        "胶囊「收入榜样本 N 款（含前十报告 M 款）」中，N 合计该格主榜收入前十的报告产品与发现池第十一至第三十名的非报告产品，"
+        f"是{pool_scope}口径的混合样本，并非按本格收入重排的实榜；本期{pool_scope} {pool_total} 款中，"
+        f"收入榜样本覆盖 {covered_pool}/{pool_total} 款，另有 {seat_total} 款{seat_kind}不入收入榜样本，列在「其他报告席位」。"
+        "M 为 N 内已入报告名单的前十款数；金额行的「报告 X 款」按该格完整报告名单计。" + matrix_revenue_note
     )
     matrix_tables = []
     for letter, track, title in (
         ("a", "venue_loop", "有明确的经营建设或养成要素的游戏"),
-        ("b", "object_operation", "有明确的重复操作对象但无明确外围场景的游戏"),
+        ("b", "object_operation", "有明确的重复操作对象、无功能性经营建设循环的游戏"),
     ):
         caption = f'<span class="mx-cap-no">表 2.1{letter}</span><span class="mx-cap-title">{title}</span>'
         rows = [row for row in ctx.matrix["theme_rows"] if row["naming_track"] == track]
         note = matrix_denominator_note
-        if track == "object_operation":
+        if track == "object_operation" and ctx.scene_rows:
             note += "场景标签为 AI 发散成果，仅供参考。"
         matrix_tables.append(_render_matrix_table(ctx, f"matrix-21{letter}", f'data-matrix-table="{track}"',
                                                   caption, rows, track=track, note=note,
@@ -1637,6 +1683,14 @@ def _qc_label(vocab_map: dict, value) -> str:
     return esc(vocab_map.get(value, {}).get("label_zh", value) if value is not None else "—")
 
 
+_LEGACY_AXIS_PAREN_RE = re.compile(r"[（(]\s*呈现轴\s*[）)]")
+
+
+def _strip_legacy_axis_paren(html_text: str) -> str:
+    """附录五：清掉旧版呈现轴括注，保留单元格其余文案。"""
+    return _LEGACY_AXIS_PAREN_RE.sub("", html_text)
+
+
 def build_appendix(ctx: RenderContext) -> str:
     tag_to_prods = defaultdict(list)
     seen_tag_prod_uids: set[tuple[str, str]] = set()
@@ -1687,6 +1741,14 @@ def build_appendix(ctx: RenderContext) -> str:
         reading = f"{value:.1%}" if value is not None else "—"
         threshold = f"（门槛 ≥{qc_thresholds[threshold_key]:.0%}）" if threshold_key else ""
         qc_readings.append(f'{label}：<strong>{reading}</strong>{threshold}')
+        if key == "fusion_agreement":
+            non_empty_n = qc_sum.get("fusion_non_empty_count")
+            if non_empty_n is not None:
+                non_empty_rate = qc_sum.get("fusion_non_empty_agreement")
+                non_empty_text = f"{non_empty_rate:.1%}" if isinstance(non_empty_rate, (int, float)) else "—"
+                qc_readings.append(
+                    f'非空融合一致率：<strong>{non_empty_text}</strong>（非空融合样本 {non_empty_n} 款）'
+                )
 
     unit_agreement = qc_sum.get("visual_unit_agreement")
     if unit_agreement is not None:
@@ -1803,7 +1865,9 @@ def build_appendix(ctx: RenderContext) -> str:
         gap_headers = "".join(f"<th>{label}</th>" for _, label in GAP_COLUMNS)
         gap_rows = "".join(
             "<tr>" + "".join(
-                f"<td>{_resolve_gap_cell(gap, field, ctx.all_prod_by_uid, ctx.comparison_names)}</td>"
+                f'<td class="gap-status">{_strip_legacy_axis_paren(_resolve_gap_cell(gap, field, ctx.all_prod_by_uid, ctx.comparison_names))}</td>'
+                if field == "status" else
+                f"<td>{_strip_legacy_axis_paren(_resolve_gap_cell(gap, field, ctx.all_prod_by_uid, ctx.comparison_names))}</td>"
                 for field, _ in GAP_COLUMNS
             ) + "</tr>"
             for gap in ctx.gaps

@@ -23,7 +23,7 @@
 | 层级 | 字段 | 记录和展示规则 |
 |---|---|---|
 | 第一层：一级题材 | `parent_domain` | 取自 `primary_domains` 的 11 类内容题材域，用于分组，与四个玩法品类分开。 |
-| 第二层：二级题材 | `theme_primary` | 业态空间轨 `venue_loop` 的对外全称是「有明确的经营建设或养成要素的游戏」。对象操作轨 `object_operation` 的对外全称是「有明确的重复操作对象但无明确外围场景的游戏」。两轨采用第三节各自的命名结构。 |
+| 第二层：二级题材 | `theme_primary` | 业态空间轨 `venue_loop` 的对外全称是「有明确的经营建设或养成要素的游戏」。对象操作轨 `object_operation` 的对外全称是「有明确的重复操作对象、无功能性经营建设循环的游戏」。两轨按产品级 P6 四档外围循环判据分流，采用第三节各自的命名结构。 |
 | 第三层：具体包装 | `venue_skin` | 产品级必填非受控字段，用 2–8 字平实场所词或物件词。允许同类场所复用。盲测输入剥离此字段，一致率不计具体包装。 |
 
 一级题材和二级题材合计占一个主题材槽。仅对象操作轨另配「场景标签」，由 Stage 3 产出 `scene_tags.json`，用于表 2.1b 与跨品类衍生机会卡。Stage 2 词表与产品槽位均只记录定标字段，不收场景标签。表 2.1b 注明「场景标签为 AI 发散成果，仅供参考」。
@@ -37,7 +37,7 @@
 | `main_scene` | 模拟经营首选。取主要经营场景。合成与三消缺棋盘时降为此单元。 |
 | `promo_or_portrait_only` | 补证后仍无实机核心图，只见宣传图、立绘、过场插画或卖点拼贴，或图源缺失。 |
 
-- 合成与三消全扫仍缺一半时，在 `research/data/gap_register.json` 记 `L3`，置信上限为 `medium`。同一品类缺半边的产品超过 30% 时，先联网补图并登记补图记录。未登记时，`validate-vocab` 与 `validate-tags` 均硬拦。
+- 合成与三消全扫仍缺一半（只剩单边截图）时，在 `research/data/gap_register.json` 记 `L3`。「单边截图最高 `medium`」仅在呈现轴启用时约束呈现画风判定；呈现轴停用期间（`presentation_policy.enabled: false`），若单边实机图加商店描述已足以验证主题材与外围循环，允许标 `high`，脚本不加硬拦。同一品类缺半边的产品超过 30% 时，先联网补图并登记补图记录。未登记时，`validate-vocab` 与 `validate-tags` 均硬拦。
 - 全扫后没有实机核心图，先查另一端公开商店页或实机评测补证。仍为零实机图时记 `L2`，填 `visual_unit: "promo_or_portrait_only"` 和 `confidence: "low"`。正式跨产品呈现占比的分母排除这类产品。报占比前先列判定单元分布，跨产品比较限同一判定单元。
 - 呈现启用时，在 `tags_final.json` 与 `blind_retest_output.json` 的呈现标签对象，以及词表预标 `hit_evidence` 中，填写 `screenshot_index`（与来源对应的正整数或正整数数组）、`visual_unit`、`primary_visual_region`。偏离首选时，另填 `visual_unit_fallback_reason`，写明全扫情况、缺少的画面与实际采用的单元。`screenshots_reviewed` 列出已阅截图。完全无图时把缺图记入缺口，截图序号和来源按实际材料登记。
 
@@ -102,9 +102,9 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 执行步骤：
 1. 对每款产品，阅读英文商店描述和过滤后玩家评论，用 Read 按 1 到 5 顺序全扫已落盘截图，先剔除封面、剧情拼贴、人物立绘与功能弹窗，再按品类首选顺位锁定判定单元。逐张按第一节填 image_kind，记录截图序号与观察区域，降级时记录原因。promo_only 不得作为呈现主证。
 2. 用玩家与编辑的具象语言，为每款产品提出 5–8 个候选 Tag，按已启用主轴标注 `axis`（呈现轴默认停用，启用时再填 `presentation`），另记叙事强度和按强度联动的母题：
-   - theme_primary（主题材：以英文商店描述定业态，截图与评论作核验。二级题材按双轨结构命名：具备明确商业、建设、修复或培育主循环时用业态空间轨「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」，如「餐饮门店经营」「酒店度假村经营」「城镇地标建设」「宅邸庄园翻修」。无店面经营主循环的混变益智、纯棋盘消除、交通疏导与波次讨伐用对象操作轨「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「糖果甜点的棋盘消除」「车场载具的疏导整备」。严禁从定义摘字缩写，禁用裸玩法词。）
+   - theme_primary（主题材：以英文商店描述定业态，截图与评论作核验。二级题材按双轨结构命名：产品级外围循环属功能性进度门槛或真实经营模拟（有功能性经营建设循环）时用业态空间轨「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」，如「餐饮门店经营」「酒店度假村经营」「城镇地标建设」「宅邸庄园翻修」。无外围循环或只有纯外观装修 Meta（无功能性经营建设循环）的混变益智、纯棋盘消除、交通疏导与波次讨伐用对象操作轨「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「糖果甜点的棋盘消除」「车场载具的疏导整备」。严禁从定义摘字缩写，禁用裸玩法词。）
    - presentation（启用时填写呈现形式：按人物与物体比例、可见材质与光影、色彩饱和度、空间立体感四项可见特征，从配置冻结的 9 条中选用词名并绑定商店截图。禁止反推渲染技术。未经实证核实，标签名和 ID 禁用 2D/3D。定义禁含题材对象词。）
-   - fusion_secondary（除合成棋盘与常规赚币开区域、交单自动装修、三选一换皮外，须有独立可玩决策或副玩法循环。缺实证时留空。Township 等含跨品类副循环的产品保留 Sensor Tower 主类。商店描述、截图或评论证实独立可玩的三消关卡推进副循环时，优先使用规范英文 ID independent_match3_loop。严禁在本槽使用剧情、抉择、故事、悬疑等叙事词。）
+   - fusion_secondary（除合成棋盘与常规赚币开区域、交单自动装修、三选一换皮外，须有独立可玩决策或副玩法循环。缺实证时留空。Township 等含跨品类副循环的产品保留 Sensor Tower 主类。商店描述、截图或评论证实独立可玩的三消关卡推进副循环时，优先使用规范英文 ID independent_match3_loop。主品类为三消的产品默认不得挂 independent_match3_loop，主品类为合成的产品默认不得挂 independent_merge_loop（同品类主副玩法重复禁令见第三节融合命名）。严禁在本槽使用剧情、抉择、故事、悬疑等叙事词。）
    - narrative_intensity（必填，按第四节判为重剧情、轻剧情或无剧情）
    - narrative_motif（叙事类型：可选，按配置中的受控枚举从家族八卦、豪门遗产、复仇翻身、失踪悬案、灾后求生中选一个，不占主槽，无剧情留空）
 3. 严禁使用品类、平台或空泛形容词（如二合、三消、混变、模拟经营、休闲、益智、有趣、解压、现代题材、剧情向）。
@@ -192,8 +192,19 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
    - 所有主轴受控词的 `tag_id` 统一采用小写蛇形英文 ID（`^[a-z][a-z0-9_]{1,39}$`，对应 `tag_format.tag_id_language: "english"`），禁用拼音。每条还须填写 `label_zh`（命名 2–14 字、硬顶 16 字）、`label_en`、`axis`、`definition`、`include_examples`、`exclude_examples` 和 `hit_app_ids`（去重的统一 ID，主轴词条至少 1 个有效 ID）。`validate-vocab` 在签字前即强检每个 `theme_primary` 词条的 `naming_track`，取字符串 `"venue_loop"` 或 `"object_operation"`。`seed_theme_catalog` 成员缺省时按同 ID 的目录轨道回填。显式填写无效枚举、与目录不符的轨道或非字符串值均会阻断。主题材另填 `parent_domain`，取 `primary_domains` 的 ID。历史遗留一级 ID 通过 `legacy_domain_id_map` 兼容映射，新产出词表必须使用现行的 11 个 `primary_domains` ID（美食餐饮 `food_dining`、装修改造 `home_renovation`、商业经营 `hotel_business`、农牧乡村 `farm_countryside`、时尚文娱 `fashion_styling`、城镇与地标 `town_community`、悬疑探案 `mystery_crime`、奇幻冒险 `fantasy_realm`、动物 `animals`、工业与交通 `industry_transport`、器物工坊 `craft_workshop`）。`full_only` 一级题材只在全量使用，一级题材只作分组。
    - **基准二级词库优先归并**。收敛时先对照 `configs/tag_blacklist.json` 的 `seed_theme_catalog`（34 条实证基准二级题材），优先归入匹配的基准词并沿用其受控 `tag_id`、`parent_domain` 与标准双轨定义。唯有池内出现基准词未覆盖的独立对象或业态，且满足池内命中至少 2 款或近 12 个月已核验新品（`emerging: true`）门槛时，方可增设新二级词。收敛送签前须逐品类复核主榜前 5 名产品的预标落点，防头部代表作漏归或同系列王室/城建跨一级分家。
    - **疑难样本定向联网核实窄口**。Pass 1.5 关闭全局漫游式自由搜索，仅对副标题易误导的跨品类重包装产品（如副标题含 `Cafe Makeover` 的咖啡馆翻新产品）及拟单列孤例产品开启定向核实，单轮上限 10 次，只查另一端公开商店页或官方 Wiki 玩法介绍，URL 须记入 `tagging_input_bundle.json` 的 `sources`。
-   - **主题材双轨结构命名**。按有无商业经营主循环分流。**业态空间轨**（`naming_track: "venue_loop"`）允许在主题材词名中使用「经营」「建设」「管理」等业态动词，词名为「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」，如「餐饮门店经营」「酒店度假村经营」「城镇地标建设」「宅邸庄园翻修」。仅凭地理或身份修饰词硬拆的纯场景词退回，如「家族酒店」「海岛农场」「河畔农庄」。
-      - **对象操作轨**（`naming_track: "object_operation"`）用于无商业经营主循环的混合变形益智、纯棋盘消除、交通疏导与波次讨伐，词名为「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「立体日用杂物的归类配对」「糖果甜点的棋盘消除」「车场载具的疏导整备」。严禁在定义中虚构配方解锁、园区巡游或日常照料等不存在的业态循环。
+   - **主题材双轨结构命名**。按产品级 P6 四档外围循环判据分流，不以「有无外围场景」的口语描述判轨。**业态空间轨**（`naming_track: "venue_loop"`）允许在主题材词名中使用「经营」「建设」「管理」等业态动词，词名为「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」，如「餐饮门店经营」「酒店度假村经营」「城镇地标建设」「宅邸庄园翻修」。仅凭地理或身份修饰词硬拆的纯场景词退回，如「家族酒店」「海岛农场」「河畔农庄」。
+      - **对象操作轨**（`naming_track: "object_operation"`）用于无功能性经营建设循环的混合变形益智、纯棋盘消除、交通疏导与波次讨伐，词名为「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「立体日用杂物的归类配对」「糖果甜点的棋盘消除」「车场载具的疏导整备」。严禁在定义中虚构配方解锁、园区巡游或日常照料等不存在的业态循环。
+      - **P6 四档外围循环判据（全文件唯一口径）**。每款产品在 `tags_final.json` 顶层必填 `outer_loop_tier`（四档枚举）与非空 `outer_loop_evidence`，`validate-tags` 与 `finalize` 均校验；缺字段、证据为空或取值不在枚举内时退 `2`。判据以英文商店描述、实机截图与评论可核实的产品级系统机制为准：
+
+        | `outer_loop_tier` | 档位 | 判据 | 轨道归属 | 是否计入经营建设 |
+        |---|---|---|---|---|
+        | `none` | 无外围循环 | 可玩内容只包含核心重复操作循环本身 | 对象操作轨 `object_operation` | 否 |
+        | `cosmetic_meta` | 纯外观装修 Meta | 外围只有改造、换装、装饰、收集展示等纯外观内容，不改变资源流与局内规则；收集养成同样不计 | 对象操作轨 `object_operation` | 否 |
+        | `functional_progression` | 功能性进度门槛 | 外围升级构成功能性进度门槛，需要多轨资源并决定区域、生成器、等级或体力的解锁与回流 | 业态空间轨 `venue_loop` | 是 |
+        | `tycoon_sim` | 真实经营模拟 | 外围为真实经营模拟循环，含持续产出、资源管理、设施建造或人员雇佣等经营决策 | 业态空间轨 `venue_loop` | 是 |
+
+      - **纯外观装修与收集养成不算经营建设；功能性进度门槛及以上算经营建设。** 装饰性房间、换装与收集图鉴本身不构成业态循环，不得据此把产品判入 `venue_loop`，也不得凭包装词判轨。
+      - **双轨冲突优先级**：先由产品级 `outer_loop_tier` 判据定轨，再按该轨命名结构定词。档位所属轨道与 `theme_primary.naming_track` 冲突（如 `functional_progression`／`tycoon_sim` 却选了对象操作轨词，或 `none`／`cosmetic_meta` 却选了业态空间轨词）时，以档位判据为准改写词条选择；确需维持原词的，必须在产品顶层填写非空 `track_conflict_adjudication` 显式裁决，缺裁决退 `2`。题材场所包装 `venue_skin` 独立成维，不参与档位判定。
       - 二级题材描述多款产品可共享的对象、场景或业态，归属写在 `parent_domain`，词名无需重抄一级题材。同一一级题材并存对象词与业态词时，在 `exclude_examples` 写出有无点单、出餐或扩店循环等可核查边界。英文商店描述用于判定业态，截图与评论用于核验。禁用玩法词（裸玩法词不进题材轴，按 `banned_generic_terms` 拦截）。独立可玩副循环按融合轴判定。
    - **一级题材归类边界（含动物一级题材与相邻一级题材的归类边界）**。`primary_domains` 共 11 个一级题材，其中 `fantasy_realm`（奇幻冒险）、`industry_transport`（工业与交通）、`craft_workshop`（器物工坊）标有 `full_only: true` 仅在全量模式启用，其余 8 个（美食餐饮、装修改造、商业经营、农牧乡村、时尚文娱、城镇与地标、悬疑探案、动物 `animals`）在 `pilot` 与 `full` 均可用。
       - **动物（`animals`）**承接动物家园照护、水族箱收集造景、萌宠棋子消除闯关与野外幻兽捕捉养成。农牧乡村（`farm_countryside`）以农田耕牧与花艺花坊为主；美食餐饮（`food_dining`）以餐饮点单出餐与纯糖果棋盘消除为主；奇幻冒险（`fantasy_realm`）以魔法秘境修复与防线小队怪物讨伐为主。动物是唯一核心对象和主要交互目标时归入动物。
@@ -224,6 +235,7 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
      - Township 等模拟经营产品不因三消副循环变更 Sensor Tower 主类。符合第二节实证要求时，把同义候选词统一并入 `independent_match3_loop`。证据不能证明独立循环时，融合槽留空。
      - 词名即使看起来像独立玩法，实证仍须说明玩家的决策与循环。
    - 融合无合格词条时可归零。`full` 模式下融合轴为 0 词时，必须提供非空对象数组 `fusion_zero_audit`（不再接受纯字符串 `fusion_disposition`）；每条须填写非空字符串 `unified_app_id`，去首尾空白后全表唯一。传入 `--roster` 时，ID 须在名册内。未传时，ID 须至少 4 字、不含空白且不是占位 ID。每条还须填写不少于 6 字、不含占位词（「同上／如上／同前／见上」）且跨候选产品差异化的具体排除 `reason`（可附候选玩法、来源与反证定位），严禁跨候选粘贴重复模板理由。
+   - **同品类主副玩法重复禁令**（`fusion_same_genre_rules`）。主品类为 `match_3` 的产品默认不得在 `fusion_secondary` 挂 `independent_match3_loop`，主品类为 `merge` 的产品默认不得在 `fusion_secondary` 挂 `independent_merge_loop`；确有独立可玩副循环实证时，须同时附非空 `independent_loop_evidence`（独立副循环实证）与显式终裁标记 `explicit_adjudication` 方可放行。`validate-vocab`（传入 `--roster` 时）按词条命中名单的主品类核对，`validate-tags` 按每款产品核对，违者退 `2`。主副玩法同玩法重复一律按通用规则拦截，不对任何具体产品作最终归属裁定。
    - **集中度**。主题材与融合按 40%／60% 核验。呈现轴停用时跳过，启用时执行同一阈值。单个标签占比按该词去重命中数除以该轴可计入的去重命中产品数计算。
       - 命中至少 5 款或该轴分母至少 10 款时，启动下表的集中度核验，门槛分别为 `min_hits = 5` 和 `min_axis_denominator = 10`。
      - 呈现轴按第一节处理零实机图产品。融合轴仅在有合格实证时记命中，整轴无命中时不计算占比。
@@ -259,6 +271,10 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
      - `exclude_examples` 如带名单 ID，该 ID 不得属于本词 `hit_app_ids`。排除理由写出与纳入判据冲突的原证。
      - 合并、拆分或调整命中时，同步更新例子、逐款明细和 `hit_app_ids`。一个例子引用的 ID 必须与所写依据来自同一产品。
 
+    - **次选排除与词表反例的反模板规则**（`exclusion_quality_policy`）。比对文本先去除空白、标点与大小写差异并剔除商品名（去商品名归一化），归一化后长度达到 `min_template_length`（24 字）的文本按模板计数。
+      - 词表反例侧：`exclude_examples` 整池中同一归一化模板被词表其他词条复用的次数上限 `max_cross_tag_reuse` 为 1 次，整池 `exclude_examples` 中同一模板词条占比上限 `max_near_template_concentration` 为 0.5；排除说明相对既有模板的差异化长度不应低于 `min_diff_chars`（6 字）。跨词复用或集中度超过上限时 `validate-vocab` 直接退 `2`。
+      - 次选排除侧：每款 `excluded_near_tags` 每条须具名被排除的候选词（写出其 `tag_id` 或中文名，且不得是本款终稿自身的 `tag_id`）；整池 `excluded_near_tags` 按同一归一化模板计数，模板复用集中度超过 0.5 时 `validate-tags` 退 `2`。Pass 1 的主题材候选若属另一轨（跨轨候选），终稿 `excluded_near_tags` 须逐条回应（写出该候选词的 `tag_id` 或中文名），未回应退 `2`。反模板规则按通用文本判，不点名任何具体产品。
+
 2. **脚本预检与先验后渲**。落盘 `research/data/tag_vocab_draft.json` 后运行以下预检。
 
    ```text
@@ -283,7 +299,7 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
    正常送签使用单页静态 HTML，按以下顺序把拍板决策放在证据明细之前。零 `<script>`、零 `<form>`、零 `localStorage`。翻阅、定位词条及核对告警均可离线完成。
    回执写入草稿后，对最终 `tag_vocab_draft.json`、冻结名单与 Pass 1 记录三份文件取哈希并嵌入 HTML，Markdown 摘要显示同一组哈希。三份文件中任一改动，均须重跑 `validate-vocab` 和 `render-signoff`。
 
-   `full` 模式下，签字页同时列出 120 款标签发现池与报告名单的双分母，顶栏与词表总览并列展示发现池和报告名单（`in_report: true`）各自的分母、命中数与占比，并标示「仅发现池命中、报告名单零命中」的词条。报告名单的分母取 `product_roster.json` 的 `stats.report_products`，签字页与词表总览同取这一口径。
+   `full` 模式下，签字页同时列出 120 款标签发现池与报告名单的双分母，顶栏与启用轴总览并列展示发现池和报告名单（`in_report: true`）各自的分母、命中数与占比，并标示「仅发现池命中、报告名单零命中」的词条。报告名单的分母取 `product_roster.json` 的 `stats.report_products`，发现池分母取 `stats.total_products`，签字页与总览同取这一口径。各轴总览表并列两组分母：「命中数」「全池覆盖率」（命中数 ÷ 发现池分母）、「轴内构成占比」（命中数 ÷ 该轴命中数，分母见各轴表题），以及「报告名单命中」「报告名单占比」（报告名单命中 ÷ 报告名单分母）；全池覆盖率与轴内构成占比分母不同，不得混用。总览表首位保留 `tag_id` 列供机检对齐，布尔值显示为「是／否」，判定单元用全中文标签，空集中度表给出说明文字。
 
    | 顺序 | 区域 | 脚本渲染内容 |
    |---|---|---|
@@ -295,6 +311,8 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 
    首轮没有 `--prev-vocab` 时省略轮次 diff 区块，只在顶栏以灰字注明「首轮无前稿」。
    页尾用一个折叠的 `<details>` 附录，依次展示带处置列的告警表、`#concentration` 集中度区（展示各启用轴的集中度说明。呈现轴启用且冻结时，展示它的 `frozen_axis_note`「冻结轴集中度说明」表）、判定单元与 `L3` 表、`fusion_zero_audit`。判定单元与 `L3` 表按品类列四种 `visual_unit` 的产品数，标出 `L3` 缺半边、`L2` 零实机图与补图结果。
+
+   **跨轨边界通用摘要**。页尾附录的「跨轨词条边界摘要」按当前草稿动态汇总，不硬编码任何具体产品名或归词结论：命中产品的 Pass 1 主题材候选同时覆盖两轨（两轨候选并存），或对象操作轨词条的命中产品具体包装命中经营场所词（对象轨含场所张力，张力信号仅在输入携带 `venue_skin` 时计入），即列为边界复核词条；表列「标签 ID（tag_id）」「短词」「所属轨道」「命中数」「边界信号」，没有此类词条时写明空态说明。
 
    **词表总览与告警表**
 
@@ -350,6 +368,8 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
   - `fusion_secondary`：选填 **0–1 个**，须通过第二节的独立可玩决策或副玩法循环判据。
   - 停用时主槽总数为 **1–2 个**，启用时为 **2–3 个**。所有 `tag_id` 必须来自签字版 `tag_vocab.json` 且轴向匹配。`full` 覆盖全量 120 款标签发现池。`narrative_intensity` 和 `narrative_motif` 单独记录，按下节联动。
 - **产品级必填非受控字段「具体包装」（`venue_skin`）**：每款产品在顶层必填字符串字段 `"venue_skin"`（页面显示名**「具体包装」**，不带「三级」前缀），去首尾空白后须为 **2–8 字**平实日常的场景加场所或物件名词（如 `"小镇海滨餐厅"`、`"环球美食餐厅"`、`"甜品烘焙店"`、`"古风茶楼"`、`"社区药房"`），严禁写入 `"帝国"`、`"复仇"`、`"梦幻"`、`"治愈"`、`"史诗"`、`"传奇"`、`"保卫战"`、`"狂潮"`、`"盛宴"`、`"终极"`、`"爆款"`、`"神作"` 等 `venue_skin_policy.forbidden_hyperbole_terms` 买量浮夸词或剧情词（若遇含禁词的机构或题材名须改写为中性场所词，如将「帝国历史博物馆」改写为「历史博物馆」）。同类场所可以复用包装词，`venue_skin` 单独记录。
+- **具体包装的定位证据（`venue_skin_evidence`）**：每款产品在顶层必填对象字段 `venue_skin_evidence`，含 `evidence_type`、`evidence_source_id`、`evidence_quote` 与 `marketing_only`。`evidence_type` 限非买量类型（`store_desc`、`store_screenshot`、`st_review`、`web_wiki_review`），`marketing_only` 不得为 `true`，买量素材（`ad_creative`）不得作为包装定位证据；`evidence_source_id` 须命中材料包 `bundle.sources`；`evidence_quote` 须为非空、非占位词的原证摘录。`validate-tags` 与 `finalize` 缺项、缺来源或使用买量证据时退 `2`。
+- **对象轨的包装张力告警与复核（`venue_skin_tension`）**：对象操作轨产品（`theme_primary.naming_track` 为 `object_operation`，或 `outer_loop_tier` 属 `none`／`cosmetic_meta`）的 `venue_skin` 命中 `venue_skin_policy.object_track_tension_keywords` 所列经营场所词时，`validate-tags` 与 `finalize` 输出 `venue_skin_tension` 结构化告警，不硬拦、不退 `2`。主会话须逐条复核该款有无功能性经营建设循环，并在终裁记录中写明维持或修正后的包装词；包装词是产品级题材场所包装，不因命中经营场所词自动改判轨道。该告警自动进入盲测风险附加抽样池；告警码 `venue_skin_tension` 写入盲测包或 `qc_report.json` 的 `risk_sample_summary` 时，为满足盲包禁字段哨兵，统一记作 `pack_tension`（不落配置字段名）。
 - **实机证据硬门禁**：每个终稿 Tag 至少绑定 1 条 `marketing_only: false` 的依据；若某产品仅靠买量文案显示某特征而实机与评论均无支撑，**严禁贴该 Tag**。
 
 ### P7 排除对象与叙事证据
@@ -403,9 +423,9 @@ Pass 1、Pass 2 与盲测的逐图记录须覆盖 `roster.screenshot_files` 中�
 
 硬约束：
 1. 每款选 1 个 `theme_primary`，按证据可加 1 个 `fusion_secondary`。呈现启用时再选 1 个 `presentation`。`tag_id` 须取自词表，`slot` 须和词条 `axis` 一致。主题材以英文商店描述判定业态与核心对象，商店截图与评论作核验。
-2. 按 1 到 5 顺序全扫已落盘截图，逐张记录 screenshot_index 与 image_kind。promo_only 不得作为呈现主证。先剔除封面、剧情拼贴、人物立绘与功能弹窗，再按品类首选顺位锁定判定单元。呈现启用时，presentation 按人物与物体比例、可见材质与光影、色彩饱和度、空间立体感定标，从签字词表所收的冻结 9 条呈现词中选用英文 ID，并绑定已阅截图。缺半边最高 medium。判为 promo_or_portrait_only 时，产品 confidence 必填 "low"。fusion_secondary 按第二节核实独立可玩决策或副玩法循环，严禁填剧情、抉择、故事、悬疑等叙事词。按 4.1 填写 narrative_intensity、narrative_motif 和 narrative_evidence。
+2. 按 1 到 5 顺序全扫已落盘截图，逐张记录 screenshot_index 与 image_kind。promo_only 不得作为呈现主证。先剔除封面、剧情拼贴、人物立绘与功能弹窗，再按品类首选顺位锁定判定单元。呈现启用时，presentation 按人物与物体比例、可见材质与光影、色彩饱和度、空间立体感定标，从签字词表所收的冻结 9 条呈现词中选用英文 ID，并绑定已阅截图。呈现轴启用时，单边截图（缺半边）仅在呈现画风判定上最高 medium；呈现轴停用期间，单边实机图加商店描述足以验证主题材与外围循环时允许标 high，不加脚本硬拦。判为 promo_or_portrait_only 时，产品 confidence 必填 "low"。fusion_secondary 按第二节核实独立可玩决策或副玩法循环，严禁填剧情、抉择、故事、悬疑等叙事词。按 4.1 填写 narrative_intensity、narrative_motif 和 narrative_evidence。
 3. 严禁任何 Tag 仅依赖 marketing_only=true 的买量文案；每个 Tag 至少 1 条非买量实证（store_desc / store_screenshot / st_review / web_wiki_review）。
-4. 每款必须填写 excluded_near_tags（至少 1 条，说明为何排除最接近的次选词。不得含终稿自身 tag_id）、confidence（high | medium | low；材料不足或两词难分时如实标 low）与顶层必填字符串 venue_skin（页面显示名「具体包装」，不带「三级」前缀）：去首尾空白后为 2–8 字平实日常的场景加场所或物件名词（如「小镇海滨餐厅」「甜品烘焙店」「古风茶楼」「社区药房」），严禁写入「帝国」「复仇」「梦幻」「治愈」「史诗」「传奇」「保卫战」「狂潮」「盛宴」「终极」「爆款」「神作」等买量浮夸词或剧情词（含禁词的机构名须改写为中性场所词如「历史博物馆」）。同类场所可以复用包装词。narrative_evidence 不得复制呈现截图描述。
+4. 每款必须填写 excluded_near_tags（至少 1 条，说明为何排除最接近的次选词。不得含终稿自身 tag_id）、confidence（high | medium | low；材料不足或两词难分时如实标 low）与顶层必填字符串 venue_skin（页面显示名「具体包装」，不带「三级」前缀）：去首尾空白后为 2–8 字平实日常的场景加场所或物件名词（如「小镇海滨餐厅」「甜品烘焙店」「古风茶楼」「社区药房」），严禁写入「帝国」「复仇」「梦幻」「治愈」「史诗」「传奇」「保卫战」「狂潮」「盛宴」「终极」「爆款」「神作」等买量浮夸词或剧情词（含禁词的机构名须改写为中性场所词如「历史博物馆」）。同类场所可以复用包装词。每款还须填写顶层 outer_loop_tier（none | cosmetic_meta | functional_progression | tycoon_sim）、非空 outer_loop_evidence，以及与具体包装配套的顶层 venue_skin_evidence 对象（evidence_type 限非买量类型、evidence_source_id 取自材料包 sources、evidence_quote 非空非占位、marketing_only 为 false）；示例 JSON 为省行未逐款展开，产出时必须逐款补齐。narrative_evidence 不得复制呈现截图描述。
 5. 若签字词表缺少正确用词，在 vocab_gap 记下缺词的轴、候选词与证据，并标 confidence: "low"。严禁硬塞错词。必选槽缺词时，回到同一个词表签字环节，补齐并取得词表增补批复后再重跑该产品。待审记录不得进入终稿校验。
 6. 呈现轴默认停用，停用时省略下例中 `slot: "presentation"` 对象，仅填 `theme_primary` 与有实证时的 `fusion_secondary`。严格按以下 JSON 结构写入 <输出文件路径>：
 {
@@ -493,7 +513,7 @@ python -B <Skill目录>/scripts/tag_qc.py validate-tags \
      --preset <pilot|full> \
      --output <报告目录>/research/data/blind_retest_input.json
    ```
-   - `pilot` 抽 5 款（1 款头部强剧情、2 款易混或脏标签、2 款新品或低置信）。`full` 在合成、三消、混变益智和模拟经营四个品类中分别抽样，每类从 `in_report: true` 的报告名单抽 3 款，从 `in_report: false` 的榜外池抽 1 款，共 16 款。报告名单优先覆盖头部、易混或低置信、新品或下载增补样本。两池各自补足配额，任一池不足时退出。相同输入和 `--seed` 复跑时，产品 ID 的顺序一致。
+   - `pilot` 抽 5 款（1 款头部强剧情、2 款易混或脏标签、2 款新品或低置信）。`full` 在合成、三消、混变益智和模拟经营四个品类中分别抽样，每类从 `in_report: true` 的报告名单抽 3 款，从 `in_report: false` 的榜外池抽 1 款，共 16 款。报告名单优先覆盖头部、易混或低置信、新品或下载增补样本。两池各自补足配额，任一池不足时退出。相同输入和 `--seed` 复跑时，产品 ID 的顺序一致。在 16 款常规基线之外，`sample` 还从四类去重风险样本中按确定性优先级追加 0–4 款风险附加抽样，总样本 16–20 款（总上限 20 款）：Pass 1 跨轨候选未选入、合成落对象轨、带融合槽或同品类融合冲突、`venue_skin_tension` 包装张力（盲包与汇总内记 `pack_tension`）。输出 `base_sample_ids`、`risk_additional_ids` 与 `risk_sample_reasons`；后者按 `unified_app_id` 记录命中的风险信号，已落入基线 16 款的风险样本同样记录。
    - 抽样输出的 `blind_retest_input` 对象包含整数 `round` 和三个按文件原始字节计算的 SHA-256：`bundle_sha256`、`tags_sha256`、`roster_sha256`。首次抽样为第 1 轮。同一路径重跑时，先按旧轮次原样保存为 `<stem>_r<旧轮次>.json`（如 `blind_retest_input_r1.json`），再写下一轮。
 2. **拉起 `isolation: "remote"` 全新子代理**（严禁 `worktree`）。首次在本工作区或宿主换版本时先按第一节完成工作区实图读图核验；若读图通道失效直接硬停并登记 `L1` 缺口。日常盲测只用 `tag_vocab.json`、`blind_retest_input.json` 及抽样产品的本地商店截图，在同一独立上下文中按 1 到 5 顺序全扫已落盘截图，先剔除封面、剧情拼贴、人物立绘与功能弹窗，再按品类首选顺位锁定判定单元。盲测独立选图，禁止读取主判序号、`pass1_free_tags.json` 或 `tags_final.json`。
    - 每张已阅截图都按第一节登记 `image_kind`。分类由盲测子代理按实图独立完成，`promo_only` 不得作为呈现主证。
@@ -565,10 +585,10 @@ python -B <Skill目录>/scripts/tag_qc.py validate-tags \
      --preset <pilot|full> \
      --output <报告目录>/research/data/qc_report.json
    ```
-   - 主题材一致率 `theme_primary_agreement >= 80%`（`pilot` 至少 4/5，`full` 至少 13/16）。
+   - 主题材一致率 `theme_primary_agreement >= 80%`（`pilot` 至少 4/5；`full` 按实际评估款数换算，常规基线 16 款时至少 13/16，追加风险样本后同按 80% 达标线核算）。
    - 启用呈现轴时，呈现一致率 `presentation_agreement >= 80%`（`pilot` 至少 4/5，`full` 至少 13/16）。
    - 主槽标签平均 Jaccard 重叠率 ≥ 75%。逐款按 `|A ∩ B| / |A ∪ B|` 核算，再求样本平均。A、B 分别为两轮的主槽标签集合，叙事维和停用的呈现槽均从集合中排除。
-   - 按启用的轴披露一致率与 `colliding_pairs_by_axis`。两轮都有判定单元时，核算 `visual_unit_agreement`。`evaluate` 自动校验 `blind_retest_output.json` 的 `protocol_disclosure`，达标后将报告写入 `qc_report.json`。
+   - 按启用的轴披露一致率与 `colliding_pairs_by_axis`。两轮都有判定单元时，核算 `visual_unit_agreement`。`evaluate` 自动校验 `blind_retest_output.json` 的 `protocol_disclosure`，达标后将报告写入 `qc_report.json`。`evaluate` 另报 `fusion_non_empty_count`（主判与盲测至少一方非空的融合样本数）、`fusion_non_empty_agreement`（非空融合一致占比，非空数为 0 时为 `null`）与 `risk_sample_summary`（风险信号汇总、被评估的风险样本与原因）；`finalize` 将其写入 `tagged_corpus.json` 的 `qc_summary`，附录二披露非空融合一致率，不与整轴融合一致率混用。
    - `evaluate` 用当前文件字节核对盲测回包中的抽样快照。省略 `--bundle` 或 `--roster` 时，在 `--tags` 同目录读取上面列出的同名文件。快照缺字段或哈希不符时退出 2，并保留已有报告。评估报告顶层的 `round` 独立计数，首次评估通过时为 1。同一路径再次评估通过时，先原样保存 `<stem>_r<旧轮次>.json`（如 `qc_report_r1.json`），再写下一轮。
    - 阈值不达标时，本次报告写入 `<stem>_failed.json`，已通过的 `qc_report.json` 与归档保持原样。根据失败报告定位冲突集中的词条对，修订 `tag_vocab.json` 的 `exclude_examples`。仅对受影响词条关联的产品重跑 Pass 2，再重跑盲测，直至达标。
 4. **运行内终裁**。

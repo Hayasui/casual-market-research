@@ -3,6 +3,8 @@
 在 `full` 模式下，120 款标签发现池（四品类，每品类 30 款）用于全量打标富化与词表收敛，报告名单（`pilot` 为合成单品类约 13–15 款）用于大盘供给、产品卡、排行图与 CR10 核算。`full` 模式的 120 款发现池由报告名单与顺延补足的腰部席位两部分构成，报告名单本身取四品类主榜前 10、下载增补位、白名单特例与近一年新品。
 在 `<报告目录>` 内产出零缺月、双源对齐的 `market_result.json`、`product_roster.json`、大盘与榜单 SVG 和 `tagging_input_bundle.json`，并落盘报告名单的图标及发现池的核心商店截图。
 
+展示口径统一称「收入榜样本」与「其他报告席位」：主题材单格的胶囊「收入榜样本 N 款（含前十报告 M 款）」中，N 为该格主榜收入前十的报告产品与发现池第十一至第三十名非报告产品的合计，M 为 N 中已入报告名单的前十款数；金额行「报告 X 款」按该格完整报告名单计。无品类名次的报告产品（近一年新品、下载增补位、白名单特例）不入收入榜样本，列在行下明细的「其他报告席位」。展示名称不改变报告名单（`in_report: true`）的构成与取数口径。
+
 开工前务必先读本文件，并按需对照 [sensortower-rules.md](sensortower-rules.md) 与 [yilan-rules.md](yilan-rules.md)。
 
 ---
@@ -86,6 +88,7 @@
 ### 3.4 批量 6 个月序列与四品类分轮富化上限（Step 1.4 – 1.5）
 1. **批量拉序列（Step 1.4）**。仅对报告名单（`in_report: true`）中的 Top10、下载增补、白名单特例及待核 ST 新品候选，按 `unified_app_id` 全局去重，分批（每批 ≤100 个）调用 `sensortower-get-app-performance-metrics` 拉取 6 个完整自然月的收入与下载，再按 3.3 定选新品并冻结报告名单。仅发现池腰部（`discovery_waist`，`in_report: false`）跳过月序列，纯第三方线索只留审计。`frozen_roster_6m_revenue_usd` 仅计报告名单内产品的 6 个月净收入，用于报告名单内的 Tag 占比。合成 CR10 的分母为同期合成全大盘净收入。
    - 报告名单产品完成 6 个月月序列和发行日期核对后，按 `data_pipeline.py build` 输出的 `lifetime_download_batches` 逐批拉齐全部报告名单产品的累计下载月序列，原始回件存到各批 `raw_file`；在 `research_tools.py market` 核算后、出图前运行 `python -B <Skill目录>/scripts/data_pipeline.py add-lifetime-downloads --out-dir <报告目录>`。累计读数只落 `lifetime_totals`，不进 6 个月窗口和 `market_input.json`，不参与 CR10 与排行图。任一批次 `raw_file` 缺失均直接阻断（返回退出码 2），严禁只跑首批次而将剩余批次挂缺口跳过；单款产品在已拉回件内确无正值月份时由脚本自动跳过该单品并记录 `skipped_no_positive_month`。
+   - **缺产品级市场收入须登记缺口**。报告名单产品在 `market_result.json` 中缺产品级近 6 个月收入总计（`revenue_6m_usd`）时保留 `null`，严禁补 `0` 或估填。该产品须在 `research/data/gap_register.json` 登记对应缺项（写明 `unified_app_id` 与缺收入原因）；报告产品缺收入却未登记时，`compile_report.py build` 直接退 `2`。登记前先核查该款在 ST 双端的名称与发行商映射：核对 `sub_apps` 的 iOS 与 Android 双端名称、`publisher_name`（缺者由第三方 `app_info` 回填并记来源）与统一 ID 是否指向同一款产品，排除因双端名称不一致或发行商映射错位造成的取数缺口；核查结论一并写入缺口登记。
 2. **单品富化（Step 1.5）**。为 `full` 模式下全量 120 款发现池采集 ST 评论、商店元数据与最多 5 张核心商店截图，并按品类批量取买量辅证。`pilot` 的富化范围为合成报告名单。
    - **ST 评论**：调 `get-app-reviews-text` 查近 60–90 天美区 iOS 英文评论（`limit=30`）；无美区 iOS 时改查 Android `languages: ["en"]`。
    - **商店元数据与截图**：按 ST `sub_apps` 构造 `app_key` 调 `app_info`（必验 `APP_ID != null`，同时识别 `publisher_area` 是否纯中国大陆发行以置 `cn_ios_only` 标记）与 `app_detail_desc`（取英文完整描述与最多 5 张 `screenshot_urls`）。凡入围产品的 ST 回执缺 `publisher_name`，均用第三方元数据 `app_info` 回填 `publisher_name`。在审计中记录回填来源，ST 数值沿用原回执。

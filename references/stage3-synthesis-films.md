@@ -13,20 +13,20 @@
 一级题材 `parent_domain` 对应受控词表的 11 类题材域，用来给矩阵分组。二级题材 `theme_primary` 对应矩阵行，按 `naming_track` 分成两轨：
 
 - `venue_loop`（业态空间轨）：有明确的经营建设或养成要素的游戏。
-- `object_operation`（对象操作轨）：有明确的重复操作对象但无明确外围场景的游戏。
+- `object_operation`（对象操作轨）：有明确的重复操作对象、无功能性经营建设循环的游戏。产品级 `outer_loop_tier` 取 `none`（无外围循环）或 `cosmetic_meta`（纯外观装修 Meta）时归此轨；`venue_loop` 承接 `functional_progression`（功能性进度门槛）与 `tycoon_sim`（真实经营模拟）。纯外观装修与收集养成不算经营建设，功能性进度门槛及以上算经营建设；`venue_skin`（具体包装、题材场所包装）独立成维，不参与档位判定。
 
-对象操作轨另设转译层「场景标签」，以本行二级题材的 `tag_id` 关联 `scene_tags.json`。场景标签只供衍生参考，不参与打标或矩阵计数。走到产品层时，用非受控的 `venue_skin` 记录每款产品的「具体包装」，不用具体包装替代二级题材或场景标签。
+对象操作轨另设转译层「场景标签」，以本行二级题材的 `tag_id` 关联 `scene_tags.json`。场景标签只供衍生参考，不参与打标或矩阵计数。走到产品层时，用非受控的 `venue_skin` 记录每款产品的「具体包装」，不用具体包装替代二级题材或场景标签。表 2.1b 表题为「有明确的重复操作对象、无功能性经营建设循环的游戏」；其一级题材在表 2.1a 没有对应分组时，加灰标「本期未收录同一级题材的经营建设词」。
 
 矩阵供给徽章的判据统称「供给判断依据」，见 1.2。
 
 ### 1.1 两类互补视图
 1. **视图 A · Tag × 品类供给热力矩阵**：主题材按业态空间轨、对象操作轨拆成两张静态表。呈现启用且有呈现行时，独立呈现表排在两张主题材表之后。
    - **`full` 候选品类列**：合成、三消、混变益智、模拟经营。各表分别折去全零品类列。标签链接至附录词表。
-   - **主题材单格与方案 B 下钻**：胶囊显示 `TOP30 N 款（其中报告 M 款）`。净收入和前两款代表产品仍取完整报告名单，代表产品按近 6 个月 ST 净收入降序。行下明细分为主榜前十报告产品和「TOP30 之外值得关注」，发现池第十一到三十名的非报告产品另列参照。
+   - **主题材单格与方案 B 下钻**：胶囊显示「收入榜样本 N 款（含前十报告 M 款）」，金额行分列「报告 X 款 · US$ …」。净收入和前两款代表产品仍取完整报告名单，代表产品按近 6 个月 ST 净收入降序。行下明细分为主榜前十报告产品和「其他报告席位」，发现池第十一到三十名的非报告产品另列参照。两张主题材表行内均按行汇集 `venue_skin` 包装词，但仅表 2.1b（对象操作轨）在包装词组首加「具体包装：」前缀（`.row-scene-chips-prefix`）并对胶囊套用 `.is-venue-skin-chip` 中性弱化样式，表 2.1a 沿用原 `.row-scene-chip` 胶囊、无前缀。报告产品缺产品级收入时保留 `null` 并显示「收入未取到（见附录五缺项登记）」，不写 US$ 0.00；该格有缺收入产品时附「（有效收入 cov/cnt 款）」。
    - **仅在发现池命中的标签**：签字词表中仅在 120 款标签发现池命中、报告名单零命中的标签保留矩阵行。报告名单零命中时，热力级别为 `absent`。主题材格的报告名单命中与发现池参照均为零时显示 `—`；有参照时仍可由胶囊展开。行旁灰标为「仅十一到三十名发现」。
    - **历史兼容注记**：旧称「仅腰部发现」对应现版的「仅十一到三十名发现」。业态空间轨仍锁定「需求存疑（样本待观察）」，对象操作轨仍为「仅作衍生参考」。新版两张主题材表的观察标记与下钻不再使用「头部／腰部」称谓。
    - **四档热力着色**：
-     - `0 款` → `heat_level: "absent"`（虚线浅灰）。主题材格的报告名单命中为 0 款、发现池第十一到三十名有命中时，仍显示 `TOP30 N 款（其中报告 0 款）` 胶囊和 `US$ 0.00`。仅报告名单命中、发现池参照与净收入均为零的纯空格显示 `—`。
+     - `0 款` → `heat_level: "absent"`（虚线浅灰）。主题材格的报告名单命中为 0 款、发现池第十一到三十名有命中时，仍显示「收入榜样本 N 款（含前十报告 0 款）」胶囊和 `US$ 0.00`。仅报告名单命中、发现池参照与净收入均为零的纯空格显示 `—`。
      - `1 款` → `heat_level: "singleton"`（浅琥珀）
      - `2–3 款` → `heat_level: "moderate"`（浅绿）
      - `≥4 款` → `heat_level: "crowded"`（深绿）
@@ -50,6 +50,8 @@
 
 先核对打标覆盖与主题材 `naming_track`，再按表取一个状态。打标资料不足时用「需求存疑（样本待观察）」。仅在发现池命中的观察行按 1.1 的轨道规则判定。禁止把这类观察行标成合成空白或用作立项推荐。
 
+对象操作轨行保留「仅作衍生参考」主徽章，不参与合成供给状态分级；为披露合成侧供给事实，`supply_matrix.json` 的对象轨行另给 `merge_supply_fact`（`report_count` 为合成报告名单命中款数、`top10_count` 为其中主榜前十款数、`revenue_6m_usd` 为合成命中产品 6 个月 ST 净收入合计）。`report_count > 0` 时，看板在「仅作衍生参考」徽章下附一行紧凑事实「合成报告 K 款 · US$ …」。该事实只作供给事实披露，不改徽章，也不把对象轨行计入合成供给状态或立项推荐。
+
 ### 1.3 矩阵读数与来源对应
 
 | 对象 | 取数与显示 |
@@ -58,7 +60,7 @@
 | 主题材组 | 显示**一级题材**分组标题（取自 `primary_domains` 共 11 个一级题材，含「城镇与地标」`town_community`、「动物」`animals`、「悬疑探案」`mystery_crime` 与「工业与交通」`industry_transport` 等），命中与读数仍落在**二级题材**行 |
 | 品类归属 | 按名册的 `primary_subgenre` 对到品类格，供给格取报告名单（`in_report: true`），排除 `discovery_waist` |
 | 产品款数 | `count` 为完整报告名单中的命中款数，同一标签、同一品类内按 `unified_app_id` 计一次。主题材胶囊另用 `top30_count` 和 `report_count`，不以 `count` 代替 |
-| 收入读数 | 从 `market_result.json` 绑定该格命中且在报告名单内（`in_report: true`）的产品的 6 个月 ST 净收入 |
+| 收入读数 | 从 `market_result.json` 绑定该格命中且在报告名单内（`in_report: true`）的产品的 6 个月 ST 净收入；缺产品级收入的报告产品保留 `null`，看板显示「收入未取到（见附录五缺项登记）」，有缺收入时附有效覆盖数「（有效收入 cov/cnt 款）」 |
 | 代表产品 | 按该格命中且在报告名单内（`in_report: true`）产品的近 6 个月 ST 净收入降序取前 2 款，链接到同一款产品卡 |
 | 零命中 | 主题材格的报告名单命中与发现池参照均为零时显示 `—`。仅在发现池命中的标签保留观察行 |
 | 未覆盖 | 保留缺失说明，不能用 `—` 代替 |
@@ -75,6 +77,9 @@
 | `cells[sg].offlist_report_products` | 命中且在报告名单内、无榜位或排在第 30 名之后的产品 |
 | `cells[sg].count` | 完整报告名单命中总款数，供热力着色、`_validate_matrix_cells` 与机会卡供给校验使用 |
 | `cells[sg].revenue_6m_usd` | 完整报告名单命中产品的 6 个月 ST 净收入合计。合成供给状态也按完整报告名单核算 |
+| `cells[sg].revenue_covered_count` | 有效覆盖数：该格报告名单命中产品中有产品级 6 个月收入读数的款数，用于看板附注「（有效收入 cov/cnt 款）」 |
+| `cells[sg].revenue_missing_products` | 缺产品级收入的报告名单命中产品清单；缺收入产品保留 `revenue_6m_usd: null`，不写 0，不计入收入合计，且须在 `gap_register.json` 登记 |
+| `theme_rows[].merge_supply_fact` | 仅对象操作轨行：合成报告名单命中款数 `report_count`、其中前十款数 `top10_count` 与合成 6 个月 ST 净收入合计 `revenue_6m_usd` |
 
 跨品类融合产品仍按名册的 Sensor Tower 主类计入大盘、CR10 与矩阵格。Township 沿用模拟经营（`simulation`）归属，不改归三消（`match_3`）。各项统计照常核对该产品的入榜资格。
 
@@ -104,7 +109,7 @@
 - 商店描述句用 `desc:<unified_app_id>:<整句原文>`，评论摘录用 `review:<unified_app_id>:<整句原文>`。归一空白后，第三段须与该产品在 `tagged_corpus.json` 中对应来源的一条整句引文相等。
 - 截图图序用 `shot:<unified_app_id>:<NN_NN>`。第三段由两组两位数字组成，首组须在该产品的截图图序清单中。
 
-文件缺失时，表 2.1b 每行保留「场景标签（待生成）」占位。表注写「场景标签为 AI 发散成果，仅供参考」。
+`full` 阶段 `scene_tags.json` 为必产件，缺失或 `rows` 为空时 `compile_report.py build` 与 `stage3_done` 收口均退 `2`；旧兼容仅限 `pilot` 与草稿，此时表 2.1b 每行保留「场景标签（待生成）」占位。表注「场景标签为 AI 发散成果，仅供参考」仅在当次存在真实场景标签数据时输出。
 
 最小结构示例包含一行两条标签。提交时按实际矩阵补齐其余对象操作行。
 
@@ -191,7 +196,7 @@
 
 新品验证文案说明新品支持或推翻了哪个方向，并链接到对应新品卡。
 
-跨品类衍生卡的两段式字段为 `mechanism_evidence`（机制实证）和 `scene_tags`（场景标签）。两项须成对提供，均为非空数组。均缺省时兼容旧卡。只填其一或任一项为空数组时，编译退出 `2`。
+跨品类衍生卡的两段式字段为 `mechanism_evidence`（机制实证）和 `scene_tags`（场景标签）。两项须成对提供，均为非空数组。`full` 阶段两段为必产件：跨品类衍生卡缺两段、只填其一或任一项为空数组时，`compile_report.py build` 与 `stage3_done`／`delivered` 收口均退 `2`。旧兼容仅限 `pilot` 与草稿（两段均缺省的旧卡）。
 
 `mechanism_evidence` 每项填写非空 `statement`。`scene_tags` 每项填写 `place`（场所）、`loop`（循环一句）和 `conflict`（冲突引子）。两段与表 2.1b 共用 `source_tag_id`（矩阵源行）、`evidence_level`（已观察事实／转译假设／待核问题）、`unified_app_id`（证据产品）、`source`（商店描述句／评论摘录／截图图序）和 `source_locator`（沿用 `desc:`／`review:`／`shot:` 定位格式）。`source_tag_id` 须指向本卡目标标签中的对象操作词。已观察事实按第 1.3 节回查对应产品的整句原文或截图图序。
 
@@ -400,7 +405,7 @@
 
 ## 四、Stage 3 完成检查
 
-阶段产物落盘后执行收口命令。命令校验 `supply_matrix.json` 与 `opportunities.json`，开启影视参考时再校验 `film_refs.json`。通过后写入 `research/run_state.json`、`research/handoff_resume.md` 与 `research/data/packet_manifest.json`，将状态更新为 `stage3_done`。未到中间节点时跳过 `handoff_questions.md`。
+阶段产物落盘后执行收口命令。命令校验 `supply_matrix.json` 与 `opportunities.json`，开启影视参考时再校验 `film_refs.json`；`full` 阶段同时强检 `research/data/scene_tags.json` 非空与跨品类衍生卡的两段式字段，缺项退 `2`。通过后写入 `research/run_state.json`、`research/handoff_resume.md` 与 `research/data/packet_manifest.json`，将状态更新为 `stage3_done`。未到中间节点时跳过 `handoff_questions.md`。
 
 ```text
 python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage3_done

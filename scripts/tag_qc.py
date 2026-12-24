@@ -1153,6 +1153,8 @@ def _validate_vocab(args):
 
     fusion_count, fusion_errors = _validate_vocab_fusion_zero(entries, metadata, args, roster)
     errors.extend(fusion_errors)
+    errors.extend(common.vocab_exclusion_quality_errors(entries, cfg, roster=roster or None))
+    errors.extend(common.vocab_fusion_same_genre_errors(entries, roster, cfg))
 
     # Freeze existing pilot tag_ids when expanding to full
     errors.extend(_validate_vocab_frozen_prior(entry_map, args, mode_cfg, presentation_enabled))
@@ -1362,10 +1364,14 @@ def cmd_validate_tags(args) -> int:
     if not isinstance(sources, dict):
         raise ValueError("tagging input bundle must contain a sources object")
 
-    errors, warnings, low_conf_ids = [], [], []
+    errors, warnings, warnings_structured, low_conf_ids = [], [], [], []
+    pass1_by_uid = {}
     if args.pass1:
         pass1 = read(Path(args.pass1).resolve())
         _vocab_pass1_audit(args, roster_map, pass1, visual_policy, errors)
+        pass1_by_uid = {
+            str(row.get("unified_app_id")): row for row in _extract_product_list(pass1) if isinstance(row, dict)
+        }
     unknown_uids = {}
     tagged_uids = _check_product_roster(tags_products, roster_map, errors, unknown_uids)
     errors.extend(unknown_uids.values())
@@ -1383,6 +1389,16 @@ def cmd_validate_tags(args) -> int:
 
         _, vs_errors = _venue_skin_errors(prod, cfg)
         errors.extend(vs_errors)
+
+        # v0.4.1 强检：外围循环档位、包装定位证据与张力告警、同玩法融合重复（纯校验在 common.py）
+        theme_track = common.theme_naming_track(prod, vocab_map, cfg)
+        errors.extend(common.outer_loop_errors(prod, cfg, theme_track))
+        tension = []
+        errors.extend(common.venue_skin_evidence_errors(prod, cfg, sources, tension, naming_track=theme_track))
+        warnings_structured.extend(tension)
+        warnings.extend(item["message"] for item in tension)
+        product_genre = roster_map.get(uid, {}).get("primary_subgenre") or prod.get("subgenre_id")
+        errors.extend(common.fusion_same_genre_errors(prod, cfg, product_genre))
 
         raw_tags = prod.get("tags")
         if not isinstance(raw_tags, list) or any(not isinstance(tag, dict) for tag in raw_tags):
@@ -1405,6 +1421,9 @@ def cmd_validate_tags(args) -> int:
         if prod.get("confidence") == "low":
             low_conf_ids.append(uid)
 
+    errors.extend(common.excluded_near_quality_errors(tags_products, vocab_map, cfg, roster_map))
+    if pass1_by_uid:
+        errors.extend(common.pass1_cross_track_errors(tags_products, pass1_by_uid, vocab_map, cfg, roster_map))
     _check_l3_supplements(args, totals, missing_halves, errors)
 
     result = {
@@ -1416,6 +1435,7 @@ def cmd_validate_tags(args) -> int:
         "visual_unit_distribution": dict(visual_units),
         "errors": errors,
         "warnings": warnings,
+        "warnings_structured": warnings_structured,
     }
     if errors:
         result["next_action"] = NEXT_ACTIONS[args.command]
@@ -1472,6 +1492,59 @@ def _archive_blind_round(path: Path, *, sample: bool = False) -> int:
         if archive.read_bytes() != previous_bytes:
             raise ValueError(f"{archive}: archived round {old_round} has different bytes")
     return old_round + 1
+
+
+RISK_SIGNAL_ORDER = ("pass1_cross_track_candidate", "merge_object_track", "fusion_slot",
+                     "same_genre_fusion_conflict", "pack_tension")
+
+
+def _risk_sample_signals(cfg, tags_map, roster_list, tags_path):
+    """v0.4.1 B3-11 风险盲测信号：按 uid 记录四类风险命中（只读复用 common.py 纯校验与配置 Z1 新键）。"""
+    data = Path(tags_path).parent
+    vocab, pass1 = {}, {}
+    try:
+        if (data / "tag_vocab.json").is_file():
+            vocab = {str(e.get("tag_id")): e for e in _extract_vocab_entries(read(data / "tag_vocab.json")) if isinstance(e, dict)}
+        if (data / "pass1_free_tags.json").is_file():
+            pass1 = {str(r.get("unified_app_id")): r for r in _extract_product_list(read(data / "pass1_free_tags.json")) if isinstance(r, dict)}
+    except (OSError, ValueError, KeyError, TypeError):
+        vocab, pass1 = {}, {}
+    outer = cfg.get("outer_loop_policy") or {}
+    object_tiers = set(outer.get("object_operation_tiers") or ())
+    theme_tracks = {tid: (str(e.get("label_zh") or "").strip(), e.get("naming_track")) for tid, e in vocab.items()
+                    if e.get("axis") == "theme_primary" and e.get("naming_track") in ("venue_loop", "object_operation")}
+    signals = {}
+    for row in roster_list:
+        uid = str(row.get("unified_app_id"))
+        prod = tags_map.get(uid)
+        if not isinstance(prod, dict):
+            continue
+        hits = []
+        track = common.theme_naming_track(prod, vocab, cfg)
+        p1 = pass1.get(uid)
+        if isinstance(p1, dict) and track:
+            for cand in p1.get("free_tags") or []:
+                if not isinstance(cand, dict) or cand.get("axis") != "theme_primary":
+                    continue
+                clabel, cid = str(cand.get("label_zh") or "").strip(), str(cand.get("tag_id") or "").strip()
+                if any(other != track and ((cid and cid == tid) or (clabel and clabel == label))
+                       for tid, (label, other) in theme_tracks.items()):
+                    hits.append("pass1_cross_track_candidate")
+                    break
+        tier = prod.get(str(outer.get("field_name") or "outer_loop_tier"))
+        if row.get("primary_subgenre") == "merge" and (track == "object_operation" or tier in object_tiers):
+            hits.append("merge_object_track")
+        if any(isinstance(tag, dict) and "fusion" in str(tag.get("slot") or "") for tag in prod.get("tags") or []):
+            hits.append("fusion_slot")
+        if common.fusion_same_genre_errors(prod, cfg, row.get("primary_subgenre") or prod.get("subgenre_id")):
+            hits.append("same_genre_fusion_conflict")
+        tension = []
+        common.venue_skin_evidence_errors(prod, cfg, None, tension, naming_track=track)
+        if tension:
+            hits.append("pack_tension")  # 对应 venue_skin_policy 张力告警（盲包内不落该配置字段名）
+        if hits:
+            signals[uid] = hits
+    return signals
 
 
 def cmd_sample(args) -> int:
@@ -1546,6 +1619,22 @@ def cmd_sample(args) -> int:
         all_cands = [p for p in roster_list if str(p["unified_app_id"]) in bundle_map]
         sampled_uids = pick_stratified(all_cands, target_total)
 
+    # v0.4.1 Z3 做法 A：16 款基线不动，另按确定性优先级去重追加最多 4 款风险样本（总上限 20 款）
+    base_ids, risk_extra, risk_reasons = list(sampled_uids), [], {}
+    if args.preset == "full":
+        risk_reasons = _risk_sample_signals(cfg, tags_map, [p for p in roster_list if str(p["unified_app_id"]) in bundle_map], Path(args.tags).resolve())
+        picked = set(base_ids)
+        for _ in range(4):
+            for signal in RISK_SIGNAL_ORDER:
+                if len(risk_extra) >= min(4, 20 - len(base_ids)):
+                    break
+                nxt = next((u for u in sorted(risk_reasons)
+                            if u not in picked and signal in risk_reasons[u]), None)
+                if nxt:
+                    risk_extra.append(nxt)
+                    picked.add(nxt)
+        sampled_uids = base_ids + risk_extra
+
     blind_products = [_strip_blind_fields(bundle_map[uid], strip_keys) for uid in sampled_uids]
     out_path = Path(args.output).resolve()
     snapshot = {"round": _archive_blind_round(out_path, sample=True),
@@ -1557,6 +1646,9 @@ def cmd_sample(args) -> int:
         "disclosure_label": proto["disclosure_label"],
         "falsification_instruction": proto["falsification_instruction"],
         "sample_size": len(blind_products),
+        "base_sample_ids": base_ids,
+        "risk_additional_ids": risk_extra,
+        "risk_sample_reasons": {u: risk_reasons[u] for u in sampled_uids if u in risk_reasons},
         "blind_retest_input": snapshot,
         "products": blind_products,
     }
@@ -1623,6 +1715,7 @@ def cmd_evaluate(args) -> int:
     visual_units = {"primary": Counter(), "blind": Counter()}
     visual_matches = 0
     visual_samples = 0
+    fusion_open = fusion_open_agree = 0
 
     for bprod in blind_list:
         uid = str(bprod.get("unified_app_id") or "")
@@ -1721,11 +1814,28 @@ def cmd_evaluate(args) -> int:
         comparisons.append(comp)
         if visual_match is False or not all(axis_matches.values()) or overlap < 1.0:
             disagreements.append(comp)
+        if p_slots.get("fusion_secondary") or b_slots.get("fusion_secondary"):
+            fusion_open += 1
+            fusion_open_agree += 1 if axis_matches["fusion_secondary"] else 0
 
     n_eval = len(comparisons)
     agreement = {axis: count / n_eval if n_eval else 0.0 for axis, count in match_counts.items()}
     theme_rate = agreement["theme_primary"]
     mean_overlap = (sum(overlaps) / n_eval) if n_eval else 0.0
+    # v0.4.1 Z3：非空融合一致率（仅统计主盲至少一方非空的样本；非空数为 0 时置 null）
+    fusion_open_rate = round(fusion_open_agree / fusion_open, 4) if fusion_open else None
+    risk_map = _risk_sample_signals(
+        cfg, primary_map, _extract_product_list(json.loads(inputs["roster"].decode("utf-8-sig"))), Path(args.tags),
+    ) if args.preset == "full" else {}
+    evaluated_ids = {c["unified_app_id"] for c in comparisons}
+    risk_eval_ids = sorted(uid for uid in risk_map if uid in evaluated_ids)
+    risk_summary = {
+        "risk_signal_totals": {signal: sum(1 for hits in risk_map.values() if signal in hits) for signal in RISK_SIGNAL_ORDER},
+        "risk_flagged_pool_count": len(risk_map),
+        "evaluated_risk_sample_count": len(risk_eval_ids),
+        "evaluated_risk_sample_ids": risk_eval_ids,
+        "risk_sample_reasons": {uid: risk_map[uid] for uid in risk_eval_ids},
+    }
     theme_min = float(mode_cfg["theme_primary_agreement_min"])
     presentation_min = float(mode_cfg["presentation_agreement_min"]) if presentation_enabled else None
     overlap_min = float(mode_cfg["tag_set_overlap_min"])
@@ -1754,6 +1864,9 @@ def cmd_evaluate(args) -> int:
         "visual_unit_distribution": {side: dict(counts) for side, counts in visual_units.items()}
         if visual_samples or presentation_enabled else {},
         "fusion_agreement": round(agreement["fusion_secondary"], 4),
+        "fusion_non_empty_count": fusion_open,
+        "fusion_non_empty_agreement": fusion_open_rate,
+        "risk_sample_summary": risk_summary,
         "narrative_intensity_agreement": round(agreement[INTENSITY_AXIS], 4),
         "narrative_motif_agreement": round(agreement[NARRATIVE_AXIS], 4),
         "narrative_agreement": round(agreement[NARRATIVE_AXIS], 4),
@@ -2210,7 +2323,7 @@ def cmd_finalize(args) -> int:
         "cfg": cfg, "vocab_map": vocab_map, "adj_metadata": adj_metadata, "vs_field": vs_field,
         "comp_by_uid": comp_by_uid, "disagreements": disagreements, "structured": structured,
         "sources": sources, "roster_map": roster_map, "has_roster": bool(args.roster),
-        "unknown_uids": unknown_uids, "banned": banned,
+        "unknown_uids": unknown_uids, "banned": banned, "tension_warnings": [],
     }
     for prod in products:
         uid = str(prod["unified_app_id"])
@@ -2239,6 +2352,17 @@ def cmd_finalize(args) -> int:
     if unknown_uids:
         raise ValueError("；".join(unknown_uids.values()))
 
+    # v0.4.1 强检：每款外围循环档位与包装定位证据（B3-01／P-22），违规抛 ValueError 由 main 退 2
+    rule_errors = []
+    for prod in products:
+        theme_track = common.theme_naming_track(prod, vocab_map, cfg)
+        rule_errors.extend(common.outer_loop_errors(prod, cfg, theme_track))
+        rule_errors.extend(common.venue_skin_evidence_errors(
+            prod, cfg, sources, finalize_ctx["tension_warnings"], naming_track=theme_track,
+        ))
+    if rule_errors:
+        raise ValueError("；".join(rule_errors))
+
     vocab_metadata = vocab_raw if isinstance(vocab_raw, dict) else {}
     vocab_approval = {
         "approved_by": vocab_metadata.get("approved_by", "human"),
@@ -2265,6 +2389,9 @@ def cmd_finalize(args) -> int:
             "visual_unit_agreement": qc.get("visual_unit_agreement"),
             "visual_unit_distribution": qc.get("visual_unit_distribution"),
             "fusion_agreement": qc.get("fusion_agreement"),
+            "fusion_non_empty_count": qc.get("fusion_non_empty_count"),
+            "fusion_non_empty_agreement": qc.get("fusion_non_empty_agreement"),
+            "risk_sample_summary": qc.get("risk_sample_summary"),
             "narrative_intensity_agreement": qc.get("narrative_intensity_agreement"),
             "narrative_agreement": qc.get("narrative_agreement"),
             "colliding_pairs_by_axis": qc.get("colliding_pairs_by_axis", {}),
@@ -2278,7 +2405,8 @@ def cmd_finalize(args) -> int:
     out_path = Path(args.output).resolve()
     write(out_path, corpus)
     print(json.dumps({"status": "finalized", "output": str(out_path), "products": len(products),
-                      "vocab": len(vocab_entries), "adjudications_applied": len(applied_log)}, ensure_ascii=False))
+                      "vocab": len(vocab_entries), "adjudications_applied": len(applied_log),
+                      "warnings_structured": finalize_ctx["tension_warnings"]}, ensure_ascii=False))
     return 0
 
 

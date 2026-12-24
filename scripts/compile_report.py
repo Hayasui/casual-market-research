@@ -215,6 +215,7 @@ def cmd_build(args) -> int:
     )
     if not opportunities_enabled:
         opps["cards"] = []
+    require_complete = preset == "full" and opportunities_enabled
     films = None
     if enable_film_refs and (opportunities_enabled or preset == "pilot"):
         films = strip_internal_keys(read(data_dir / "film_refs.json"))
@@ -248,7 +249,8 @@ def cmd_build(args) -> int:
                                       opportunities_enabled=opportunities_enabled,
                                       market_res=market_res,
                                       subgenres_cfg=subgenres_cfg,
-                                      win_months=win_months, scene_pngs=scene_pngs)
+                                      win_months=win_months, scene_pngs=scene_pngs,
+                                      gaps=gaps, data_dir=data_dir, require_complete=require_complete)
     if v_errors:
         raise ValueError("stage3 validation failed: " + "; ".join(v_errors))
 
@@ -363,7 +365,8 @@ def cmd_build(args) -> int:
                 print(" ".join(warning.splitlines()), file=sys.stderr)
             if note:
                 cross_genre_notes[uid].append(f'<li><strong>跨品类口径注记</strong>：{esc(note)}</li>')
-    scene_rows = _load_scene_rows(scene_tags_path, matrix, all_prod_by_uid, tag_prod_map, scene_pngs)
+    scene_rows = _load_scene_rows(scene_tags_path, matrix, all_prod_by_uid, tag_prod_map, scene_pngs,
+                                  require_complete=require_complete)
     prod_by_uid = {uid: p for uid, p in all_prod_by_uid.items() if p.get("in_report") is True}
     pool_hit_counts = defaultdict(int)
     seen_pool_hits: set[tuple[str, str]] = set()

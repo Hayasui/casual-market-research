@@ -772,8 +772,11 @@ def _validate_scene_item(item, source_tids: set[str], fields: tuple[str, ...], f
         raise ValueError(f"{field}.metric_ref 未指向本卡指标：{mref!r}")
 
 
-def _load_scene_rows(path: Path, matrix: dict, roster: dict, corpus: dict, pngs: tuple[Path, ...]) -> dict:
+def _load_scene_rows(path: Path, matrix: dict, roster: dict, corpus: dict, pngs: tuple[Path, ...], *,
+                     require_complete: bool = False) -> dict:
     if not path.exists():
+        if require_complete:
+            raise ValueError("full 阶段缺 research/data/scene_tags.json（退 2）")
         return {}
     doc = strip_internal_keys(read(path))
     rows = doc.get("rows") if isinstance(doc, dict) else None
@@ -794,11 +797,13 @@ def _load_scene_rows(path: Path, matrix: dict, roster: dict, corpus: dict, pngs:
 
 def _validate_opportunity_sections(card: dict, source_tids: set[str], refs,
                                    roster: dict, corpus: dict, pngs: tuple[Path, ...],
-                                   oid: str | None = None) -> None:
+                                   oid: str | None = None, *, require_complete: bool = False) -> None:
+    field = f"机会卡 {oid or card.get('opp_id') or 'unknown'}"
     groups = {key: card.get(key) for key in ("mechanism_evidence", "scene_tags")}
     if all(items is None for items in groups.values()):
+        if require_complete:
+            raise ValueError(f"{field} 缺 mechanism_evidence 与 scene_tags 两段（full 阶段跨品类衍生卡必产，退 2）")
         return
-    field = f"机会卡 {oid or card.get('opp_id') or 'unknown'}"
     if not all(isinstance(items, list) and items for items in groups.values()):
         raise ValueError(f"{field} 的 mechanism_evidence 与 scene_tags 须同时为非空数组")
     if refs is not None and (not isinstance(refs, list) or not all(isinstance(ref, dict) for ref in refs)):
@@ -817,6 +822,25 @@ def _validate_opportunity_sections(card: dict, source_tids: set[str], refs,
         for idx, item in enumerate(items):
             _validate_scene_item(item, source_tids, fields, f"{field}.{key}[{idx}]",
                                  roster, corpus, pngs, metric_refs)
+
+
+def validate_full_derivative_sections(cards: list, blacklist_cfg: dict, *, require_complete: bool = False) -> None:
+    """full 阶段跨品类衍生卡必产 mechanism_evidence 与 scene_tags 两段；pilot 保持旧兼容。"""
+    cat_map = _opportunity_category_map(blacklist_cfg)
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        cat_id, _ = _resolve_opportunity_category(card, cat_map)
+        if cat_id != "cross_genre_derivative":
+            continue
+        oid = card.get("opp_id") or "unknown"
+        groups = {key: card.get(key) for key in ("mechanism_evidence", "scene_tags")}
+        if all(items is None for items in groups.values()):
+            if require_complete:
+                raise ValueError(f"机会卡 {oid} 缺 mechanism_evidence 与 scene_tags 两段（full 阶段跨品类衍生卡必产，退 2）")
+            continue
+        if not all(isinstance(items, list) and items for items in groups.values()):
+            raise ValueError(f"机会卡 {oid} 的 mechanism_evidence 与 scene_tags 须同时为非空数组")
 
 
 def _classify_matrix_signal(axis: str, track: str | None, merge_count: int, merge_prods: list[dict],
@@ -898,21 +922,29 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
             prods = sorted(tag_hits[tid].get(sg, []), key=lambda pr: _product_rev_sort_key(pr, market_idx))
             prods_by_sg[sg] = prods
             rev_sum = 0.0
+            covered = 0
+            missing_products = []
             ranked, offlist = [], []
             for pr in prods:
                 _, rv = market_idx.total_tok("product", pr["entity_id"], "revenue")
                 if rv is not None:
                     rev_sum += rv
+                    covered += 1
+                else:
+                    # 缺产品级收入保留 None，不写 0.0；报告产品须在 gap_register.json 登记对应缺项。
+                    missing_products.append({"unified_app_id": pr["unified_app_id"], "app_name": pr["app_name"]})
                 if axis == "theme_primary":
                     rank = int(pr["subgenre_rank"]) if pr.get("subgenre_rank") is not None else None
                     item = {"unified_app_id": pr["unified_app_id"], "app_name": pr["app_name"],
                             "revenue_6m_usd": rv}
+                    if rv is None:
+                        item["revenue_missing_reason"] = "missing_market_metric"
                     if rank is not None and rank <= 10:
                         ranked.append(dict(item, subgenre_rank=rank))
                     elif rank is None or rank > 30:
                         offlist.append(dict(
                             item, roles=pr.get("roles") or [],
-                            revenue_6m_usd=round(rv, 2) if rv is not None else 0.0,
+                            revenue_6m_usd=round(rv, 2) if rv is not None else None,
                         ))
             cnt = len(prods)
             total_cnt += cnt
@@ -927,6 +959,8 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
             cells[sg] = {
                 "count": cnt,
                 "revenue_6m_usd": round(rev_sum, 2),
+                "revenue_covered_count": covered,
+                "revenue_missing_products": missing_products,
                 "exemplars": [{"unified_app_id": p["unified_app_id"], "app_name": p["app_name"]} for p in prods[:2]],
                 "waist_products": [{"unified_app_id": p["unified_app_id"], "app_name": p["app_name"]} for p in waist],
                 "heat_level": heat,
@@ -951,6 +985,13 @@ def _build_default_matrix(roster: dict, corpus: dict, market_idx: MarketIndex,
         })
         if axis == "theme_primary":
             rows_by_axis[axis][-1]["naming_track"] = theme_tracks[tid]
+            if theme_tracks[tid] == "object_operation":
+                merge_cell = cells.get("merge") or {}
+                rows_by_axis[axis][-1]["merge_supply_fact"] = {
+                    "report_count": int(merge_cell.get("count", 0)),
+                    "top10_count": int(merge_cell.get("report_count", 0)),
+                    "revenue_6m_usd": merge_cell.get("revenue_6m_usd", 0.0),
+                }
 
     for ax in rows_by_axis:
         rows_by_axis[ax].sort(key=lambda r: (-r["total_count"], r["tag_id"]))
@@ -1014,6 +1055,52 @@ def _validate_matrix_cells(matrix: dict, expected: dict, *, preset: str = "full"
                     raise ValueError(f"{label}: revenue_6m_usd {revenue!r} differs from {expected_cell['revenue_6m_usd']}")
 
 
+_REVENUE_GAP_HINTS = ("revenue", "收入", "流水", "营收")
+
+
+def _gap_registers_missing_revenue(gap: dict, uid: str, entity_id) -> bool:
+    blob = json.dumps(gap, ensure_ascii=False)
+    lowered = blob.lower()
+    if not any(hint in lowered for hint in _REVENUE_GAP_HINTS):
+        return False
+    return bool(uid and uid in blob) or (isinstance(entity_id, str) and bool(entity_id) and entity_id in blob)
+
+
+def _validate_report_revenue_gaps(roster: dict, market_res: dict | None, gaps: list | None,
+                                  data_dir: Path | None) -> list[str]:
+    if market_res is None:
+        return []
+    if gaps is None:
+        gaps = _load_gap_register(data_dir) if data_dir is not None else []
+    midx = MarketIndex(market_res)
+    errors = []
+    for product in roster.get("products", []):
+        if not isinstance(product, dict) or product.get("in_report") is not True:
+            continue
+        uid = str(product.get("unified_app_id") or "")
+        entity_id = product.get("entity_id")
+        _, rv = midx.total_tok("product", entity_id, "revenue")
+        if rv is not None:
+            continue
+        if any(isinstance(gap, dict) and _gap_registers_missing_revenue(gap, uid, entity_id) for gap in gaps):
+            continue
+        errors.append(
+            f"报告产品 {uid} 缺产品级近 6 月收入总计（revenue）且未在 gap_register.json 登记对应缺项"
+        )
+    return errors
+
+
+def _validate_scene_tags_presence(matrix: dict, data_dir: Path) -> list[str]:
+    """full 阶段存在对象操作行时须有 scene_tags.json；此处只查存在性，格式仍由 _load_scene_rows 校验。"""
+    has_object_operation = any(
+        isinstance(row, dict) and row.get("naming_track") == "object_operation"
+        for row in (matrix.get("theme_rows") or [])
+    )
+    if has_object_operation and not (data_dir / "scene_tags.json").exists():
+        return ["full 阶段缺 research/data/scene_tags.json（退 2）"]
+    return []
+
+
 def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict, films: dict | None,
                            workspace_cfg: dict, *, preset: str, subgenres: dict,
                            blacklist_cfg: dict | None = None,
@@ -1021,7 +1108,10 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
                            market_res: dict | None = None,
                            subgenres_cfg: dict | None = None,
                            win_months: list[str] | None = None,
-                           scene_pngs: tuple[Path, ...] = ()) -> list[str]:
+                           scene_pngs: tuple[Path, ...] = (),
+                           gaps: list | None = None,
+                           data_dir: Path | None = None,
+                           require_complete: bool = False) -> list[str]:
     errors = []
     if blacklist_cfg is None:
         blacklist_cfg = read(SKILL_ROOT / "configs/tag_blacklist.json")
@@ -1035,6 +1125,10 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
         errors.extend(_validate_opportunity_readiness(
             corpus, market_res, roster, subgenres_cfg, subgenres, preset, win_months
         ))
+    if preset == "full":
+        errors.extend(_validate_report_revenue_gaps(roster, market_res, gaps, data_dir))
+    if require_complete and data_dir is not None:
+        errors.extend(_validate_scene_tags_presence(matrix, data_dir))
 
     roster_by_uid = {str(p["unified_app_id"]): p for p in roster.get("products", [])}
     corpus_by_uid = {str(p["unified_app_id"]): p for p in corpus.get("products", [])}
@@ -1093,7 +1187,7 @@ def validate_stage3_inputs(roster: dict, corpus: dict, matrix: dict, opps: dict,
         matrix_theme_rows=matrix_theme_rows, roster=roster, roster_by_uid=roster_by_uid,
         corpus_by_uid=corpus_by_uid, subgenres=subgenres, films=films, film_ids=film_ids,
         market_res=market_res, legacy_domain_map=legacy_domain_map, parent_labels=parent_labels,
-        scene_pngs=scene_pngs,
+        scene_pngs=scene_pngs, require_complete=require_complete,
     ))
     errors.extend(_validate_matrix_tags(matrix, vocab_map))
     if films is None:
@@ -1231,7 +1325,7 @@ def _validate_opportunity_cards(opp_cards: list, *, opportunities_enabled: bool,
                                 roster_by_uid: dict, corpus_by_uid: dict, subgenres: dict,
                                 films: dict | None, film_ids: set, market_res: dict | None,
                                 legacy_domain_map: dict, parent_labels: dict,
-                                scene_pngs: tuple[Path, ...]) -> list[str]:
+                                scene_pngs: tuple[Path, ...], require_complete: bool = False) -> list[str]:
     errors: list[str] = []
     seen_opp_ids: set[str] = set()
     seen_order_carriers: dict[str, str] = {}
@@ -1256,7 +1350,7 @@ def _validate_opportunity_cards(opp_cards: list, *, opportunities_enabled: bool,
                 card, oid, cat_id, theme_tids, benchmarks, validation, linked_new, raw_linked_new,
                 vocab_map, parent_labels, legacy_domain_map, subgenres, matrix_theme_rows,
                 roster, roster_by_uid, corpus_by_uid, market_res, scene_pngs,
-                theme_tracks, seen_order_carriers, errors,
+                theme_tracks, seen_order_carriers, errors, require_complete=require_complete,
             )
         _validate_opportunity_angles(
             card, oid, vocab_map, axes_by_label, opportunities_enabled, roster_by_uid, subgenres, errors,
@@ -1442,7 +1536,8 @@ def _validate_opportunity_enabled(card: dict, oid: str, cat_id: str | None, them
                                   subgenres: dict, matrix_theme_rows: dict, roster: dict,
                                   roster_by_uid: dict, corpus_by_uid: dict, market_res: dict | None,
                                   scene_pngs: tuple[Path, ...], theme_tracks: dict,
-                                  seen_order_carriers: dict, errors: list[str]) -> None:
+                                  seen_order_carriers: dict, errors: list[str],
+                                  require_complete: bool = False) -> None:
     _validate_new_release_fields(oid, validation, linked_new, raw_linked_new, roster, roster_by_uid, errors)
     _validate_benchmark_theme_anchors(oid, benchmarks, theme_tids, roster_by_uid, corpus_by_uid, errors)
     sgm = card.get("supply_gap_metrics")
@@ -1459,6 +1554,7 @@ def _validate_opportunity_enabled(card: dict, oid: str, cat_id: str | None, them
         _validate_cross_genre_card(
             card, oid, theme_tids, theme_tracks, sgm, vocab_map, parent_labels,
             legacy_domain_map, roster_by_uid, corpus_by_uid, scene_pngs, errors,
+            require_complete=require_complete,
         )
     _validate_order_carrier(card, oid, seen_order_carriers, errors)
     _validate_waist_and_analogies(card, oid, theme_tids, matrix_theme_rows, roster_by_uid, errors)
@@ -1692,13 +1788,13 @@ def _validate_direct_reference_card(oid: str, theme_tids: list, matrix_theme_row
 def _validate_cross_genre_card(card: dict, oid: str, theme_tids: list, theme_tracks: dict, sgm,
                                vocab_map: dict, parent_labels: dict, legacy_domain_map: dict,
                                roster_by_uid: dict, corpus_by_uid: dict, scene_pngs: tuple[Path, ...],
-                               errors: list[str]) -> None:
+                               errors: list[str], require_complete: bool = False) -> None:
     try:
         _validate_opportunity_sections(
             card, {tid for tid in theme_tids if theme_tracks.get(tid) == "object_operation"},
             sgm.get("metric_refs") if isinstance(sgm, dict) else None,
             roster_by_uid, corpus_by_uid, scene_pngs,
-            oid=oid,
+            oid=oid, require_complete=require_complete,
         )
     except ValueError as exc:
         errors.append(str(exc))

@@ -4,7 +4,7 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 ---
 
 # 休闲品类 Tag 市场研究与立项看板
-当前版本：v0.4.0
+当前版本：v0.4.1
 
 服务休闲游戏（优先合成）立项选题。离线 HTML 看板依次展示概览、市场盘面、标签分布矩阵与立项方向、品类明细、高增新品观察、影视参考（开启时）和附录。概览一屏呈现，详细内容可展开阅读。
 
@@ -23,7 +23,7 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 | 预设 | 覆盖范围 | 受控词表 / 抽检 | 机会卡 / 影视 | HTML 脚本模式 | 中间节点与续跑 |
 |---|---|---|---|---|---|
 | `pilot`（默认首跑） | 合成（`merge`）单品类 | 12–20 词 / 抽 5 款 | 机会卡占位。影视参考默认关闭（`enable_film_refs: false`），开启后选两部作现状对照 | **严格零 `<script>`**（纯 CSS Tab + `<details>`） | 仅词表签字 1 次中间节点。签字交付单页零脚本 HTML `tag_vocab_signoff.html`，其余阶段同会话推进或按 `checkpoint` 续跑 |
-| `full` | 合成、三消、混变益智、模拟经营四品类全量采用双层名单，包括 120 款标签发现池（每品类 30 款，用于打标富化与词表收敛）和报告名单（`in_report: true`，用于大盘供给、矩阵计数、产品卡、排行图与 CR10，不设腰部卡；实际款数以 `product_roster.json` 的 `stats.report_products` 为准） | 30–55 词 / 抽 16 款（每品类 4 款，其中报告名单 3 款、发现池腰部 1 款，合计报告名单 12 款、发现池 4 款） | 4–6 张双类机会卡（「可直接参考的题材组合」2–3 张 + 「跨品类衍生题材组合」2–3 张）。影视参考默认关闭（`enable_film_refs: false`），开启后选六到八部 | 允许白名单 ≤150 行无外链内联脚本（禁脚本仍可读） | 仅词表签字 1 次中间节点。签字交付单页零脚本 HTML `tag_vocab_signoff.html`，其余阶段同会话推进或按 `checkpoint` 续跑 |
+| `full` | 合成、三消、混变益智、模拟经营四品类全量采用双层名单，包括 120 款标签发现池（每品类 30 款，用于打标富化与词表收敛）和报告名单（`in_report: true`，用于大盘供给、矩阵计数、产品卡、排行图与 CR10，不设腰部卡；实际款数以 `product_roster.json` 的 `stats.report_products` 为准） | 30–55 词 / 常规基线抽 16 款（每品类 4 款，其中报告名单 3 款、发现池腰部 1 款，合计报告名单 12 款、发现池 4 款），另加去重风险附加抽样最多 4 款（总上限 20 款） | 4–6 张双类机会卡（「可直接参考的题材组合」2–3 张 + 「跨品类衍生题材组合」2–3 张）。影视参考默认关闭（`enable_film_refs: false`），开启后选六到八部 | 允许白名单 ≤150 行无外链内联脚本（禁脚本仍可读） | 仅词表签字 1 次中间节点。签字交付单页零脚本 HTML `tag_vocab_signoff.html`，其余阶段同会话推进或按 `checkpoint` 续跑 |
 
 上表的影视数量只在开启后生效。看板的 HTML 脚本模式按档位执行，词表签字页在两档均为单页静态 HTML。两档均默认停用呈现轴（`presentation_policy.enabled: false`），不按实机截图打呈现标签。
 
@@ -56,7 +56,7 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 
    `full` 模式的词表签字页同时列出 120 款标签发现池与报告名单两个分母，报告名单的款数以 `product_roster.json` 的 `stats.report_products` 为准。只在 120 款发现池出现且在报告名单零命中的标签，须在发现池命中至少 2 款，或为近 12 个月已核验新品（`emerging: true`），才收进词表并进入矩阵观察行。
 
-   受控词表签字是唯一中间节点。签字后进入闭集定标，再用独立 `remote` 子代理剥离历史结果与 Game IQ，按反向证伪提示词重测。禁止模型覆盖；无 `harness_model_record` 时严禁写模型名或宣称跨模型验证，统一使用固定披露话术：`独立上下文盲态重测（未指定跨模型覆盖，运行环境不暴露子代理模型标识，不等于跨模型交叉验证）`；宿主换版本或首次在本工作区运行时重验一次 `remote` 读图通道。`full` 盲测抽 16 款（每品类 4 款，合计报告名单 12 款、发现池 4 款）。`tag_qc.py` 核对主题材一致率 ≥ 80% 与主槽标签平均 Jaccard 重叠率 ≥ 75%。呈现启用时另核对呈现一致率 ≥ 80%。`full` 的主题材与启用的呈现一致率各须至少 13/16，附录按 Stage 2 披露重测通道。主会话按 `adjudication_owner` 在运行内完成终裁。
+   受控词表签字是唯一中间节点。签字后进入闭集定标，再用独立 `remote` 子代理剥离历史结果与 Game IQ，按反向证伪提示词重测。禁止模型覆盖；无 `harness_model_record` 时严禁写模型名或宣称跨模型验证，统一使用固定披露话术：`独立上下文盲态重测（未指定跨模型覆盖，运行环境不暴露子代理模型标识，不等于跨模型交叉验证）`；宿主换版本或首次在本工作区运行时重验一次 `remote` 读图通道。`full` 盲测常规基线抽 16 款（每品类 4 款，其中报告名单 3 款、发现池腰部 1 款，合计报告名单 12 款、发现池 4 款），另加去重风险附加抽样最多 4 款（总上限 20 款）。`tag_qc.py` 核对主题材一致率 ≥ 80% 与主槽标签平均 Jaccard 重叠率 ≥ 75%。呈现启用时另核对呈现一致率 ≥ 80%。`full` 的主题材与启用的呈现一致率各须至少 80%（常规基线 16 款时至少 13/16，追加风险样本后按实际评估款数换算），附录按 Stage 2 披露重测通道与非空融合一致率。主会话按 `adjudication_owner` 在运行内完成终裁。
 6. **`pilot` 不出立项结论**。矩阵只报供给分布，机会卡只写判据、所需数据与启用阈值。影视按高频现状标签挂接，并标「现状对照·非立项推荐」（卡片灰标用「高频现状对照·非立项推荐」）。
 7. **影视红线**：`full` 按机会卡分组选片，**欧美高知名度剧影优先**（仅当机会卡明确指向亚洲文化时补日韩作品）。两档均须遵守以下格式。每部必写 **2–3 段完整剧情介绍**（禁仅摘 IMDb 短梗概），**必须报 4 位整数年份 `release_year`**，中文名加《》，英文原名用 `<i>` 斜体。具体上映日期（月/日）、演员与目标受众仍禁止。
 8. **成品与来源卡脱敏**：正文、卡片、附录与 `[[sources]]` 来源卡一律只写研究定义与客观来源名（`Sensor Tower`、应用商店公开元数据、第三方投放监测素材、公开维基与影评资料），**禁止出现服务器绝对路径（`/data-cfs-extra/...`）、MCP 前缀（`mcp__xiaoqi-...`）、内部平台简称、模型运行时名以及「运营月报 / 运营口径」字样**；`raw_file` 仅留相对报告目录的路径。
@@ -65,14 +65,22 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 
    - **第一层：一级题材**。`parent_domain` 取自 `primary_domains`，是不同于四个玩法品类的 11 类内容题材域：美食餐饮、装修改造、商业经营、农牧乡村、时尚文娱、城镇与地标、悬疑探案、奇幻冒险、动物 `animals`、工业与交通、器物工坊。动物与相邻一级题材的归类边界见 [Stage 2 第三节](references/stage2-tagging.md)。
    - **第二层：二级题材**。`theme_primary` 受控词条须声明 `naming_track`，两轨按不同结构命名：
-     - `venue_loop` 业态空间轨，对外全称「有明确的经营建设或养成要素的游戏」。具备明确商业、建设、修复或培育主循环时，词名用「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」。仅凭修饰词硬拆的纯场景词退回。
-     - `object_operation` 对象操作轨，对外全称「有明确的重复操作对象但无明确外围场景的游戏」。无商业经营主循环的混合变形益智、纯棋盘消除、交通疏导与波次讨伐产品，词名用「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「糖果甜点的棋盘消除」。严禁从定义生硬摘字缩写。
-     - 仅对象操作轨另配「**场景标签**」。Stage 3 写入 `scene_tags.json`，供表 2.1b 和跨品类衍生机会卡使用，不进 Stage 2 词表。每行给 2–3 条短卡，每条四格：场所、循环一句、冲突引子、证据档次。表 2.1b 注明「场景标签为 AI 发散成果，仅供参考」。
+     - `venue_loop` 业态空间轨，对外全称「有明确的经营建设或养成要素的游戏」。产品级外围循环档位 `outer_loop_tier` 属 `functional_progression`（功能性进度门槛）或 `tycoon_sim`（真实经营模拟）时归此轨，词名用「具体空间或商业对象 + 经营/建设/管理/翻修/营造/养成」。仅凭修饰词硬拆的纯场景词退回。
+     - `object_operation` 对象操作轨，对外全称「有明确的重复操作对象、无功能性经营建设循环的游戏」。`outer_loop_tier` 属 `none`（无外围循环）或 `cosmetic_meta`（纯外观装修 Meta，含收集养成）时归此轨，混合变形益智、纯棋盘消除、交通疏导与波次讨伐等产品，词名用「核心对象类别 + 的 + 核心消解或操作方式」，如「彩色方块的滑移消解」「糖果甜点的棋盘消除」。严禁从定义生硬摘字缩写。
+     - **P6 四档外围循环判据**（`configs/tag_blacklist.json` 的 `outer_loop_policy`，每款产品必填 `outer_loop_tier` 与非空 `outer_loop_evidence`）：
+       - `none` 无外围循环：可玩内容只包含核心重复操作循环本身；
+       - `cosmetic_meta` 纯外观装修 Meta：外围只有改造、换装、装饰、收集展示等纯外观内容，不改变资源流与局内规则，纯外观装修与收集养成不算经营建设，归对象轨；
+       - `functional_progression` 功能性进度门槛：外围升级需多轨资源，决定区域、生成器、等级或体力的解锁与回流，算经营建设，归业态空间轨；
+       - `tycoon_sim` 真实经营模拟：外围含持续产出、资源管理、设施建造或人员雇佣等经营决策，算经营建设，归业态空间轨。
+       - 判据只看产品级系统机制，`venue_skin`（具体包装、题材场所包装）独立成维，不参与档位判定，也不从包装词反推轨道。双轨冲突优先级：先以 `outer_loop_tier` 判据定轨，`theme_primary.naming_track` 与档位所属轨道冲突时须填写非空 `track_conflict_adjudication` 显式裁决，缺裁决脚本退 `2`（详见 Stage 2）。
+     - 仅对象操作轨另配「**场景标签**」。Stage 3 写入 `scene_tags.json`，供表 2.1b 和跨品类衍生机会卡使用，不进 Stage 2 词表。每行给 2–3 条短卡，每条四格：场所、循环一句、冲突引子、证据档次。`full` 阶段 `scene_tags.json` 与跨品类衍生卡的两段式字段（`mechanism_evidence`、`scene_tags`）为必产件，缺失脚本退 `2`，旧兼容仅限 `pilot` 与草稿。表 2.1b 注明「场景标签为 AI 发散成果，仅供参考」，该句仅在当次存在真实场景数据时输出。
    - **第三层：具体包装**。`venue_skin` 是产品级必填非受控字段。用 2–8 字平实日常的场景加场所或物件名词，如「小镇海滨餐厅」「甜品烘焙店」「古风茶楼」「社区药房」。禁用「帝国」「复仇」「梦幻」「治愈」「保卫战」等买量浮夸词或剧情词（完整禁词见 `configs/tag_blacklist.json` 的 `venue_skin_policy`）。同类场所可复用包装词。具体包装单独记录，盲测时剥离且免计一致率。
 
    裸玩法词不进题材轴。收敛词表时优先对照 `seed_theme_catalog` 基准词库归并。独立实物介质或专有空间基准词须在许可名单内，且在 `full` 仅命中 1 款报告名单存量产品（`in_report: true`、非新品、未标 `noise_isolation`）。词义与非买量原证符合目录定义时，按 `seed_singleton_policy` 发结构化告警保留进签字。腰部存量单命中仍默认阻断，该保留路径与 `noise_isolation` 互斥。所有主轴受控词的 `tag_id` 统一使用小写蛇形英文 ID，禁用拼音。
 
    供给状态徽章的判据统称「供给判断依据」。矩阵切换项称「供给判断依据／产品与包装」，「产品与包装」视图延至下一版。
+
+   主题材矩阵的展示口径统一为「收入榜样本」与「其他报告席位」。主题材单格胶囊写「收入榜样本 N 款（含前十报告 M 款）」：N 为该格主榜收入前十的报告产品与发现池第十一至第三十名非报告产品的合计，属混合样本，不是按本格收入重排的实榜；M 为 N 中已入报告名单的前十款数。金额行分列「报告 X 款 · US$ …」，X 按该格完整报告名单计，有缺收入时附「（有效收入 cov/cnt 款）」；报告产品缺产品级收入时保留 `null` 并显示「收入未取到（见附录五缺项登记）」，不写 US$ 0.00。无品类名次的报告产品（近一年新品、下载增补位、白名单特例）不入收入榜样本，列在行下明细的「其他报告席位」。表 2.1b 表题为「有明确的重复操作对象、无功能性经营建设循环的游戏」，其一级题材在表 2.1a 没有对应分组时加灰标「本期未收录同一级题材的经营建设词」；两张主题材表行内均按行汇集 `venue_skin` 包装词，但仅表 2.1b（对象操作轨）在包装词组首加「具体包装：」前缀（`.row-scene-chips-prefix`）并对胶囊套用 `.is-venue-skin-chip` 中性弱化样式，表 2.1a 沿用原 `.row-scene-chip` 胶囊、无前缀；对象轨行在「仅作衍生参考」徽章下附合成供给事实。
 
    叙事维必填 `narrative_intensity`（重剧情／轻剧情／无剧情），并按强度联动填写可选的 `narrative_motif`。两字段均不占主槽。
 
@@ -82,8 +90,8 @@ description: "研究休闲游戏四品类（合成、三消、混变益智、模
 |---|---|---|---|
 | **Stage 1 · 取数与核算** | [stage1-acquisition.md](references/stage1-acquisition.md)、[sensortower-rules.md](references/sensortower-rules.md)、[yilan-rules.md](references/yilan-rules.md) | 先跑 `python -B <Skill目录>/scripts/data_pipeline.py doctor --out-dir <报告目录> --write-probe` 与两条只读 MCP 探针，再跑 `init-run`；查 ST 大盘（含宏观与合成双子类）、主榜/下载榜/新品榜与单品 6 月序列；按双端 ID 补商店元数据、核心截图与买量素材；运行 `data_pipeline.py build`（为所有已启用且具备完整 6 个月收入与下载序列的品类生成 `{sg_id}_dual_axis_spec.json`）与 `research_tools.py market`，随后执行 `python -B <Skill目录>/scripts/data_pipeline.py add-lifetime-downloads --out-dir <报告目录>` 写入报告名单累计下载量，再对宏观、全启用品类双轴与排行 `spec` 运行 `research_tools.py chart` 出图；末步运行 `python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage1_done` | `research/data/market_result.json`、`product_roster.json`、`tagging_input_bundle.json`、大盘/全启用品类双轴与榜单 SVG 及 `stage1_done` 三件套（`run_state.json`、`handoff_resume.md`、`packet_manifest.json`） |
 | **Stage 2 · 打标与盲检** | [stage2-tagging.md](references/stage2-tagging.md) | 跨会话续跑可按需复跑 `python -B <Skill目录>/scripts/data_pipeline.py doctor --out-dir <报告目录>`；`full` 的 Pass 1 与 Pass 2 覆盖全量 120 款标签发现池，呈现启用时从冻结的 9 条中直选，签字页展示发现池与报告名单双分母；Pass 1 读文并按 1–5 顺序全扫全部已落盘商店截图，锁定受控判定单元并记录截图序号与观察区域，产出 5–8 个候选词。Pass 1.5 收敛词表草稿（`full` 无融合词时须在 `fusion_zero_audit` 按候选产品填写非模板差异化理由），先用 `validate-vocab` 核验，再用 `python -B <Skill目录>/scripts/tag_qc.py render-signoff` 输出决策前置的静态 HTML 与纯文本兜底用的 Markdown 摘要，两个命令均通过后运行 `checkpoint --stage stage2_draft_ready`，进入人工签字（唯一中间节点；文字批复微调重验退 0 并落盘 `tag_vocab.json` 后直接进 Pass 2，不二次停下请求签字），随后执行 Pass 2 闭集定标并同步填写 `venue_skin`（「具体包装」，盲测剥离免计一致率）。由 `remote` 子代理独立盲测，`tag_qc.py` 核算，主会话在运行内终裁并运行 `python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage2_verified` | `tag_vocab_signoff.html`、`research/data/tag_vocab_draft.md`、`tag_vocab.json`、`tags_final.json`、`qc_report.json`、`adjudications.json`、`tagged_corpus.json`（`tag_qc.py` 退出码 0）及 `stage2_draft_ready` / `stage2_verified` 三件套 |
-| **Stage 3 · 矩阵、机会与影视** | [stage3-synthesis-films.md](references/stage3-synthesis-films.md) | 跨会话续跑可按需复跑 `python -B <Skill目录>/scripts/data_pipeline.py doctor --out-dir <报告目录>`；以方案 B 汇总 Tag 供给差矩阵，按轨拆为表 2.1a 和表 2.1b。胶囊显示「TOP30 N 款（其中报告 M 款）」及报告名单近 6 月收入，收入和供给徽章均按完整报告名单计算。行下多开，分别展示按品类排名的产品和「TOP30 之外值得关注」的产品，并列出具体包装。七档徽章包含合成主榜前 10 单品直标无括注「供给充足」和对象操作轨单标「仅作衍生参考」。矩阵后接机会卡。呈现启用时增列呈现矩阵行及「主题材 × 呈现」二元组合。`full` 输出 **4–6 张**双类机会卡（「可直接参考的题材组合」2–3 张 + 「跨品类衍生题材组合」2–3 张，必含合成适配条件、反例与代价），`pilot` 只展示供给分布和机会卡占位。影视默认关闭（`enable_film_refs: false`），此时跳过选片，`stage3_done` 跳过 `film_refs.json`。开启后，`full` 按机会卡配影视，`pilot` 按高频现状标签选两部欧美剧影。两档均深读 Wikipedia Plot 或长影评，每部写 2–3 段完整剧情；末步运行 `python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage3_done` | `research/data/supply_matrix.json`、`opportunities.json`、`film_refs.json`（开启影视后）与 `stage3_done` 三件套 |
-| **Stage 4 · 看板编译与交付** | [stage4-html-delivery.md](references/stage4-html-delivery.md) | 跨会话续跑可按需复跑 `python -B <Skill目录>/scripts/data_pipeline.py doctor --out-dir <报告目录>`；运行 `compile_report.py` 编译看板。矩阵沿用 Stage 3 的方案 B，分为表 2.1a 和表 2.1b。胶囊显示「TOP30 N 款（其中报告 M 款）」和报告名单近 6 月收入，支持行下多开。保留七档供给徽章，包括无括注「供给充足」和「仅作衍生参考」。`full` 展示 **4–6 张**机会卡，分为「可直接参考的题材组合」和「跨品类衍生题材组合」。看板还包括一屏概览、品类明细及 `<details>` 折叠深读。按本页开头的看板顺序编排并做脱敏校验。影视默认关闭（`enable_film_refs: false`），开启后才展示影视卡片墙。再依次运行 `research_tools.py html`、`research_tools.py validate` 和 `checkpoint --stage stage4_built`。用 `chromium-headless` 截图并用 `Read` 逐张目检，上传知识库 `~` 并删临时 `upload.sh`。最后运行 `python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage delivered` | `<报告名>.html`、`<报告名>.base64.html`（< 3 MB）、`<报告名>_bundle.zip`、`research/delivery.json`、验收截图与 `stage4_built` / `delivered` 三件套 |
+| **Stage 3 · 矩阵、机会与影视** | [stage3-synthesis-films.md](references/stage3-synthesis-films.md) | 跨会话续跑可按需复跑 `python -B <Skill目录>/scripts/data_pipeline.py doctor --out-dir <报告目录>`；以方案 B 汇总 Tag 供给差矩阵，按轨拆为表 2.1a 和表 2.1b。胶囊显示「收入榜样本 N 款（含前十报告 M 款）」及报告名单近 6 月收入，收入和供给徽章均按完整报告名单计算。行下多开，分别展示按品类排名的产品和「其他报告席位」的产品，每条产品明细保留原有「具体包装」字段（无冒号）。两张主题材表行内均按行汇集 `venue_skin` 包装词，仅表 2.1b（对象操作轨）在包装词组首加「具体包装：」前缀（`.row-scene-chips-prefix`）并对胶囊套用 `.is-venue-skin-chip` 中性弱化样式，表 2.1a 沿用原 `.row-scene-chip` 胶囊、无前缀。对象轨行在「仅作衍生参考」徽章下附合成供给事实。七档徽章包含合成主榜前 10 单品直标无括注「供给充足」和对象操作轨单标「仅作衍生参考」。矩阵后接机会卡。呈现启用时增列呈现矩阵行及「主题材 × 呈现」二元组合。`full` 输出 **4–6 张**双类机会卡（「可直接参考的题材组合」2–3 张 + 「跨品类衍生题材组合」2–3 张，必含合成适配条件、反例与代价），`pilot` 只展示供给分布和机会卡占位。影视默认关闭（`enable_film_refs: false`），此时跳过选片，`stage3_done` 跳过 `film_refs.json`。开启后，`full` 按机会卡配影视，`pilot` 按高频现状标签选两部欧美剧影。两档均深读 Wikipedia Plot 或长影评，每部写 2–3 段完整剧情；末步运行 `python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage stage3_done` | `research/data/supply_matrix.json`、`opportunities.json`、`film_refs.json`（开启影视后）与 `stage3_done` 三件套 |
+| **Stage 4 · 看板编译与交付** | [stage4-html-delivery.md](references/stage4-html-delivery.md) | 跨会话续跑可按需复跑 `python -B <Skill目录>/scripts/data_pipeline.py doctor --out-dir <报告目录>`；运行 `compile_report.py` 编译看板。矩阵沿用 Stage 3 的方案 B，分为表 2.1a 和表 2.1b。胶囊显示「收入榜样本 N 款（含前十报告 M 款）」和报告名单近 6 月收入，支持行下多开，榜外段称「其他报告席位」；行内包装词仅表 2.1b（对象操作轨）带「具体包装：」前缀（`.row-scene-chips-prefix`，胶囊套用 `.is-venue-skin-chip` 中性弱化样式），表 2.1a 沿用原 `.row-scene-chip` 胶囊、无前缀，展开层沿用原有「具体包装」字段。保留七档供给徽章，包括无括注「供给充足」和「仅作衍生参考」。`full` 展示 **4–6 张**机会卡，分为「可直接参考的题材组合」和「跨品类衍生题材组合」。看板还包括一屏概览、品类明细及 `<details>` 折叠深读。按本页开头的看板顺序编排并做脱敏校验。影视默认关闭（`enable_film_refs: false`），开启后才展示影视卡片墙。再依次运行 `research_tools.py html`、`research_tools.py validate` 和 `checkpoint --stage stage4_built`。用 `chromium-headless` 截图并用 `Read` 逐张目检，上传知识库 `~` 并删临时 `upload.sh`。最后运行 `python -B <Skill目录>/scripts/data_pipeline.py checkpoint --out-dir <报告目录> --stage delivered` | `<报告名>.html`、`<报告名>.base64.html`（< 3 MB）、`<报告名>_bundle.zip`、`research/delivery.json`、验收截图与 `stage4_built` / `delivered` 三件套 |
 
 ## 五、交付形态与验收出口
 
